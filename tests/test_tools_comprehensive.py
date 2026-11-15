@@ -1,0 +1,634 @@
+"""Comprehensive unit and verification tests for all individual modular tools in skills/.
+
+Covers execution, argument schemas, verify functions, edge cases, error handling,
+and dry-run behavior for all 24 registered tools.
+"""
+
+from __future__ import annotations
+
+import datetime
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import config
+from memory.store import Memory
+from skills import get_all_tools, load_all_skills
+from skills.base import RiskTier, ToolExecutionContext, ToolResult
+from skills.tool_get_datetime import get_datetime
+from skills.tool_write_file import write_file, verify_write_file
+from skills.tool_read_file import read_file
+from skills.tool_list_dir import list_dir
+from skills.tool_delete_file import delete_file, verify_delete
+from skills.tool_move_or_rename_file import move_or_rename_file, verify_move
+from skills.tool_open_app import open_app, verify_open_app
+from skills.tool_open_url import open_url
+from skills.tool_type_text import type_text
+from skills.tool_press_keys import press_keys
+from skills.tool_focus_window import focus_window
+from skills.tool_get_active_window import get_active_window
+from skills.tool_clipboard_set import clipboard_set
+from skills.tool_clipboard_get import clipboard_get
+from skills.tool_set_timer import set_timer
+from skills.tool_set_reminder import set_reminder
+from skills.tool_remember import remember
+from skills.tool_forget import forget
+from skills.tool_save_macro import save_macro
+from skills.tool_run_macro import run_macro
+from skills.tool_ask_user import ask_user
+from skills.tool_answer import answer
+from skills.tool_set_address_term import set_address_term
+
+
+@pytest.fixture
+def memory(tmp_path):
+    mem_file = tmp_path / "memory.json"
+    mem = Memory(filepath=mem_file)
+    mem.data.setdefault("favourite_folders", {})["tmp"] = str(tmp_path)
+    return mem
+
+
+@pytest.fixture
+def context(memory):
+    mock_speaker = MagicMock()
+    return ToolExecutionContext(memory=memory, speaker=mock_speaker)
+
+
+# ---------------------------------------------------------------------------
+# 1. Datetime Tool Tests
+# ---------------------------------------------------------------------------
+
+def test_tool_get_datetime_date(context):
+    res = get_datetime({"query_type": "date"}, context)
+    assert res.success is True
+    assert "Today is" in res.message
+
+
+def test_tool_get_datetime_time(context):
+    res = get_datetime({"query_type": "time"}, context)
+    assert res.success is True
+    assert "Current time is" in res.message
+
+
+def test_tool_get_datetime_day(context):
+    res = get_datetime({"query_type": "day"}, context)
+    assert res.success is True
+    assert "Today is" in res.message
+
+
+def test_tool_get_datetime_tomorrow(context):
+    res = get_datetime({"query_type": "tomorrow"}, context)
+    assert res.success is True
+    assert "Tomorrow is" in res.message
+
+
+@pytest.mark.parametrize("day_name", ["friday", "monday", "wednesday", "sunday"])
+def test_tool_get_datetime_relative_weekdays(context, day_name):
+    res = get_datetime({"query_type": "relative", "relative_day": day_name}, context)
+    assert res.success is True
+    assert f"Next {day_name.capitalize()} is" in res.message
+
+
+# ---------------------------------------------------------------------------
+# 2. File Operations (Write, Read, List, Delete, Move)
+# ---------------------------------------------------------------------------
+
+def test_tool_write_file_new_and_verify(context, tmp_path):
+    target = tmp_path / "test_file.txt"
+    res = write_file({"filepath": str(target), "content": "Hello world!"}, context)
+    assert res.success is True
+    assert target.exists()
+    assert target.read_text(encoding="utf-8") == "Hello world!"
+    assert verify_write_file({"filepath": str(target)}, res, context) is True
+
+
+def test_tool_write_file_nested_directory(context, tmp_path):
+    nested_target = tmp_path / "sub" / "folder" / "deep.txt"
+    res = write_file({"filepath": str(nested_target), "content": "Nested deep"}, context)
+    assert res.success is True
+    assert nested_target.exists()
+    assert nested_target.read_text(encoding="utf-8") == "Nested deep"
+
+
+def test_tool_write_file_dry_run(context, tmp_path):
+    target = tmp_path / "should_not_exist.txt"
+    context.dry_run = True
+    res = write_file({"filepath": str(target), "content": "Dry run data"}, context)
+    assert res.success is True
+    assert not target.exists()
+    assert verify_write_file({"filepath": str(target)}, res, context) is True
+
+
+def test_tool_write_file_outside_allowed_roots(context):
+    bad_target = r"C:\Windows\System32\malicious.txt"
+    res = write_file({"filepath": bad_target, "content": "Bad"}, context)
+    assert res.success is False
+    assert "outside allowed" in res.error.lower()
+
+
+def test_tool_write_file_overwrite_denied(context, tmp_path):
+    target = tmp_path / "existing.txt"
+    target.write_text("Original content", encoding="utf-8")
+
+    # Confirm callback returns False (denied)
+    context.confirm_callback = lambda prompt: False
+    res = write_file({"filepath": str(target), "content": "New content"}, context)
+    assert res.success is False
+    assert "denied" in res.error.lower() or "overwrite" in res.error.lower()
+    assert target.read_text(encoding="utf-8") == "Original content"
+
+
+def test_tool_write_file_overwrite_approved(context, tmp_path):
+    target = tmp_path / "existing.txt"
+    target.write_text("Original content", encoding="utf-8")
+
+    # Confirm callback returns True (approved)
+    context.confirm_callback = lambda prompt: True
+    res = write_file({"filepath": str(target), "content": "Overwritten content"}, context)
+    assert res.success is True
+    assert target.read_text(encoding="utf-8") == "Overwritten content"
+
+
+def test_tool_read_file_existing(context, tmp_path):
+    target = tmp_path / "read_target.txt"
+    target.write_text("Sample read contents", encoding="utf-8")
+
+    res = read_file({"filepath": str(target)}, context)
+    assert res.success is True
+    assert res.output == "Sample read contents"
+
+
+def test_tool_read_file_truncation(context, tmp_path):
+    target = tmp_path / "long_file.txt"
+    target.write_text("A" * 500, encoding="utf-8")
+
+    res = read_file({"filepath": str(target), "max_chars": 100}, context)
+    assert res.success is True
+    assert len(res.output) == 100
+    assert "Truncated to 100 chars" in res.message
+
+
+def test_tool_read_file_not_found(context, tmp_path):
+    target = tmp_path / "non_existent.txt"
+    res = read_file({"filepath": str(target)}, context)
+    assert res.success is False
+    assert "not found" in res.error.lower() or "does not exist" in res.message.lower()
+
+
+def test_tool_read_file_is_directory(context, tmp_path):
+    sub_dir = tmp_path / "sub_dir"
+    sub_dir.mkdir()
+    res = read_file({"filepath": str(sub_dir)}, context)
+    assert res.success is False
+    assert "not a file" in res.error.lower()
+
+
+def test_tool_read_file_outside_allowed_roots(context):
+    res = read_file({"filepath": r"C:\Windows\win.ini"}, context)
+    assert res.success is False
+    assert "outside allowed" in res.error.lower()
+
+
+def test_tool_list_dir_existing(context, tmp_path):
+    (tmp_path / "file1.txt").write_text("1")
+    (tmp_path / "file2.txt").write_text("2")
+    (tmp_path / "sub_folder").mkdir()
+
+    res = list_dir({"dirpath": str(tmp_path)}, context)
+    assert res.success is True
+    assert any("file1.txt" in entry for entry in res.output)
+    assert any("file2.txt" in entry for entry in res.output)
+    assert any("sub_folder" in entry for entry in res.output)
+
+
+def test_tool_list_dir_empty(context, tmp_path):
+    empty_dir = tmp_path / "empty_folder"
+    empty_dir.mkdir()
+
+    res = list_dir({"dirpath": str(empty_dir)}, context)
+    assert res.success is True
+    assert res.output == []
+    assert "0 items" in res.message
+
+
+def test_tool_list_dir_not_found(context, tmp_path):
+    missing_dir = tmp_path / "missing_folder"
+    res = list_dir({"dirpath": str(missing_dir)}, context)
+    assert res.success is False
+    assert "does not exist" in res.error.lower() or "not found" in res.message.lower()
+
+
+def test_tool_list_dir_outside_allowed_roots(context):
+    res = list_dir({"dirpath": r"C:\Windows\System32"}, context)
+    assert res.success is False
+    assert "outside allowed" in res.error.lower()
+
+
+def test_tool_delete_file_success(context, tmp_path):
+    target = tmp_path / "to_delete.txt"
+    target.write_text("garbage")
+
+    def mock_recycle(path):
+        p = Path(path)
+        if p.exists():
+            p.unlink()
+        return True
+
+    with patch("skills.tool_delete_file._send_to_recycle_bin", side_effect=mock_recycle):
+        res = delete_file({"filepath": str(target)}, context)
+        assert res.success is True
+        assert verify_delete({"filepath": str(target)}, res, context) is True
+        assert not target.exists()
+
+
+def test_tool_delete_file_dry_run(context, tmp_path):
+    target = tmp_path / "keep_me.txt"
+    target.write_text("keep")
+    context.dry_run = True
+
+    res = delete_file({"filepath": str(target)}, context)
+    assert res.success is True
+    assert target.exists()
+    assert verify_delete({"filepath": str(target)}, res, context) is True
+
+
+def test_tool_delete_file_not_found(context, tmp_path):
+    missing = tmp_path / "never_existed.txt"
+    res = delete_file({"filepath": str(missing)}, context)
+    assert res.success is False
+    assert "not found" in res.error.lower()
+
+
+def test_tool_move_or_rename_file_rename(context, tmp_path):
+    src = tmp_path / "original_name.txt"
+    dst = tmp_path / "renamed_name.txt"
+    src.write_text("Moving content")
+
+    res = move_or_rename_file({"source_path": str(src), "destination_path": str(dst)}, context)
+    assert res.success is True
+    assert not src.exists()
+    assert dst.exists()
+    assert dst.read_text() == "Moving content"
+    assert verify_move({"destination_path": str(dst)}, res, context) is True
+
+
+def test_tool_move_or_rename_file_move_to_subdir(context, tmp_path):
+    src = tmp_path / "item.txt"
+    dst = tmp_path / "archive" / "item.txt"
+    src.write_text("Archived content")
+
+    res = move_or_rename_file({"source_path": str(src), "destination_path": str(dst)}, context)
+    assert res.success is True
+    assert not src.exists()
+    assert dst.exists()
+
+
+def test_tool_move_or_rename_file_source_missing(context, tmp_path):
+    src = tmp_path / "non_existent_source.txt"
+    dst = tmp_path / "destination.txt"
+
+    res = move_or_rename_file({"source_path": str(src), "destination_path": str(dst)}, context)
+    assert res.success is False
+    assert "source file not found" in res.error.lower()
+
+
+def test_tool_move_or_rename_file_dry_run(context, tmp_path):
+    src = tmp_path / "source_file.txt"
+    dst = tmp_path / "target_file.txt"
+    src.write_text("Content")
+    context.dry_run = True
+
+    res = move_or_rename_file({"source_path": str(src), "destination_path": str(dst)}, context)
+    assert res.success is True
+    assert src.exists()
+    assert not dst.exists()
+    assert verify_move({"destination_path": str(dst)}, res, context) is True
+
+
+# ---------------------------------------------------------------------------
+# 3. Application & URL Tools
+# ---------------------------------------------------------------------------
+
+def test_tool_open_app_whitelisted(context):
+    mock_proc = MagicMock()
+    mock_proc.pid = 9999
+    with patch("subprocess.Popen", return_value=mock_proc) as mock_popen, \
+         patch("skills.tool_open_app.find_app_path", return_value=r"C:\Windows\notepad.exe"):
+        res = open_app({"app_name": "notepad"}, context)
+        assert res.success is True
+        mock_popen.assert_called_once()
+        assert verify_open_app({"app_name": "notepad"}, res, context) is True
+
+
+def test_tool_open_app_alias(context):
+    mock_proc = MagicMock()
+    mock_proc.pid = 9998
+    context.memory.set_app_alias("calc", "calc.exe")
+    with patch("subprocess.Popen", return_value=mock_proc) as mock_popen, \
+         patch("skills.tool_open_app.find_app_path", return_value=r"C:\Windows\System32\calc.exe"):
+        res = open_app({"app_name": "calc"}, context)
+        assert res.success is True
+        mock_popen.assert_called_once()
+
+
+def test_tool_open_app_missing(context):
+    # App is whitelisted (e.g. notepad) but cannot be found on disk
+    with patch("skills.tool_open_app.find_app_path", return_value=None), \
+         patch("skills.tool_open_app.check_app_allowed", return_value=(True, "notepad")):
+        res = open_app({"app_name": "notepad"}, context)
+        # Should attempt or return error
+        assert "notepad" in res.message or not res.success
+
+
+def test_tool_open_app_unapproved_denied(context):
+    context.confirm_callback = lambda p: False
+    res = open_app({"app_name": "unknown_app.exe"}, context)
+    assert res.success is False
+    assert "unapproved" in res.error.lower()
+
+
+def test_tool_open_app_unapproved_approved(context):
+    mock_proc = MagicMock()
+    mock_proc.pid = 9997
+    context.confirm_callback = lambda p: True
+    with patch("subprocess.Popen", return_value=mock_proc), \
+         patch("skills.tool_open_app.find_app_path", return_value=r"C:\Custom\unknown_app.exe"):
+        res = open_app({"app_name": "unknown_app.exe"}, context)
+        assert res.success is True
+        assert context.memory.is_app_whitelisted("unknown_app.exe")
+
+
+def test_tool_open_app_dry_run(context):
+    context.dry_run = True
+    with patch("subprocess.Popen") as mock_popen:
+        res = open_app({"app_name": "notepad"}, context)
+        assert res.success is True
+        assert "[Dry-Run]" in res.message
+        mock_popen.assert_not_called()
+        assert verify_open_app({"app_name": "notepad"}, res, context) is True
+
+
+def test_tool_open_url_valid_https(context):
+    with patch("webbrowser.open") as mock_wb:
+        res = open_url({"url": "https://github.com/Madhu-36/MXB"}, context)
+        assert res.success is True
+        mock_wb.assert_called_once_with("https://github.com/Madhu-36/MXB")
+
+
+def test_tool_open_url_valid_http(context):
+    with patch("webbrowser.open") as mock_wb:
+        res = open_url({"url": "http://example.com"}, context)
+        assert res.success is True
+        mock_wb.assert_called_once_with("http://example.com")
+
+
+@pytest.mark.parametrize("bad_url", [
+    "javascript:alert(1)",
+    "file:///C:/Windows/System32/calc.exe",
+    "data:text/html,<h1>Hack</h1>",
+    "powershell.exe -Command dir",
+    "ftp://example.com/file",
+])
+def test_tool_open_url_rejects_unsafe_schemes(context, bad_url):
+    with patch("webbrowser.open") as mock_wb:
+        res = open_url({"url": bad_url}, context)
+        assert res.success is False
+        assert "restriction" in res.error.lower() or "only http" in res.error.lower()
+        mock_wb.assert_not_called()
+
+
+def test_tool_open_url_dry_run(context):
+    context.dry_run = True
+    with patch("webbrowser.open") as mock_wb:
+        res = open_url({"url": "https://google.com"}, context)
+        assert res.success is True
+        assert "[Dry-Run]" in res.message
+        mock_wb.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 4. Keyboard & Window Automation Tools
+# ---------------------------------------------------------------------------
+
+def test_tool_type_text_focus_matched(context):
+    with patch("skills.tool_type_text.type_safely_into_foreground", return_value=(True, "Typed 12 chars")):
+        res = type_text({"text": "Hello world!", "expected_app": "notepad"}, context)
+        assert res.success is True
+        assert "Typed 12 chars" in res.message
+
+
+def test_tool_type_text_focus_mismatched(context):
+    with patch("skills.tool_type_text.type_safely_into_foreground", return_value=(False, "Focus changed to Chrome")):
+        res = type_text({"text": "Hello world!", "expected_app": "notepad"}, context)
+        assert res.success is False
+        assert "Focus changed" in res.error
+
+
+def test_tool_type_text_missing_expected_app(context):
+    res = type_text({"text": "Hello world!", "expected_app": ""}, context)
+    assert res.success is False
+    assert "must be specified" in res.error.lower()
+
+
+def test_tool_type_text_dry_run(context):
+    context.dry_run = True
+    res = type_text({"text": "Hello world!", "expected_app": "notepad"}, context)
+    assert res.success is True
+    assert "[Dry-Run]" in res.message
+
+
+def test_tool_press_keys_safe_allowlist(context):
+    with patch("keyboard.send") as mock_send:
+        res = press_keys({"keys": "ctrl+s"}, context)
+        assert res.success is True
+        mock_send.assert_called_once_with("ctrl+s")
+
+
+def test_tool_press_keys_non_standard_confirmation_denied(context):
+    context.confirm_callback = lambda p: False
+    res = press_keys({"keys": "alt+f4"}, context)
+    assert res.success is False
+    assert "rejected" in res.error.lower() or "declined" in res.message.lower()
+
+
+def test_tool_press_keys_non_standard_confirmation_approved(context):
+    context.confirm_callback = lambda p: True
+    with patch("keyboard.send") as mock_send:
+        res = press_keys({"keys": "alt+f4"}, context)
+        assert res.success is True
+        mock_send.assert_called_once_with("alt+f4")
+
+
+def test_tool_press_keys_dry_run(context):
+    context.dry_run = True
+    with patch("keyboard.send") as mock_send:
+        res = press_keys({"keys": "ctrl+c"}, context)
+        assert res.success is True
+        assert "[Dry-Run]" in res.message
+        mock_send.assert_not_called()
+
+
+def test_tool_focus_window_found(context):
+    with patch("skills.tool_focus_window.find_windows_matching", return_value=[12345]), \
+         patch("skills.tool_focus_window.bring_window_to_front", return_value=True):
+        res = focus_window({"window_title": "Notepad"}, context)
+        assert res.success is True
+        assert "Brought 'Notepad' window to foreground" in res.message
+
+
+def test_tool_focus_window_not_found(context):
+    with patch("skills.tool_focus_window.find_windows_matching", return_value=[]):
+        res = focus_window({"window_title": "NonExistentWindow12345"}, context)
+        assert res.success is False
+        assert "not found" in res.error.lower()
+
+
+def test_tool_get_active_window(context):
+    with patch("skills.tool_get_active_window.get_foreground_window_title", return_value="Untitled - Notepad"):
+        res = get_active_window({}, context)
+        assert res.success is True
+        assert res.output["title"] == "Untitled - Notepad"
+        assert "Untitled - Notepad" in res.message
+
+
+# ---------------------------------------------------------------------------
+# 5. Clipboard Tools
+# ---------------------------------------------------------------------------
+
+def test_tool_clipboard_set_and_get(context):
+    with patch("skills.tool_clipboard_set.set_clipboard_text", return_value=True) as mock_set, \
+         patch("skills.tool_clipboard_get.get_clipboard_text", return_value="Sample clipboard string") as mock_get:
+        
+        set_res = clipboard_set({"text": "Sample clipboard string"}, context)
+        assert set_res.success is True
+        mock_set.assert_called_once_with("Sample clipboard string")
+
+        get_res = clipboard_get({}, context)
+        assert get_res.success is True
+        assert get_res.output == "Sample clipboard string"
+
+
+def test_tool_clipboard_get_empty(context):
+    with patch("skills.tool_clipboard_get.get_clipboard_text", return_value=""):
+        res = clipboard_get({}, context)
+        assert res.success is True
+        assert "is empty" in res.message
+
+
+def test_tool_clipboard_set_dry_run(context):
+    context.dry_run = True
+    with patch("skills.tool_clipboard_set.set_clipboard_text") as mock_set:
+        res = clipboard_set({"text": "Hello"}, context)
+        assert res.success is True
+        assert "[Dry-Run]" in res.message
+        mock_set.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 6. Timer, Reminder & Memory Tools
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("duration,unit", [
+    (15, "second"),
+    (5, "minute"),
+    (2, "hour"),
+])
+def test_tool_set_timer_units(context, duration, unit):
+    with patch("threading.Thread") as mock_thread:
+        res = set_timer({"duration": duration, "unit": unit}, context)
+        assert res.success is True
+        assert f"{duration} {unit}" in res.message
+        mock_thread.return_value.start.assert_called_once()
+
+
+def test_tool_set_reminder(context):
+    with patch("threading.Thread") as mock_thread:
+        res = set_reminder({"message": "Call the doctor", "minutes": 10}, context)
+        assert res.success is True
+        assert "10 minute" in res.message
+        mock_thread.return_value.start.assert_called_once()
+
+
+def test_tool_remember_and_forget(context):
+    rem_res = remember({"key": "favorite color", "value": "blue", "category": "fact"}, context)
+    assert rem_res.success is True
+    assert context.memory.data.get("facts", {}).get("favorite color") == "blue"
+
+    # Verify persistence
+    forget_res = forget({"key": "favorite color"}, context)
+    assert forget_res.success is True
+    assert "favorite color" not in context.memory.data.get("facts", {})
+
+
+def test_tool_remember_correction(context):
+    res = remember({"key": "note pad", "value": "notepad", "category": "correction"}, context)
+    assert res.success is True
+    assert context.memory.get_correction("note pad") == "notepad"
+
+
+def test_tool_forget_non_existent(context):
+    res = forget({"key": "random_ghost_key_never_set"}, context)
+    assert res.success is True
+    assert "no memory found" in res.message.lower()
+
+
+def test_tool_save_and_run_macro(context):
+    macro_steps = [
+        {"tool": "open_app", "args": {"app_name": "notepad"}},
+        {"tool": "type_text", "args": {"expected_app": "notepad", "text": "Draft"}},
+    ]
+    save_res = save_macro({"name": "draft_note", "steps": macro_steps}, context)
+    assert save_res.success is True
+    assert "draft_note" in context.memory.data.get("macros", {})
+
+    run_res = run_macro({"name": "draft_note"}, context)
+    assert run_res.success is True
+    assert len(run_res.output) == 2
+
+
+def test_tool_run_macro_not_found(context):
+    res = run_macro({"name": "non_existent_macro"}, context)
+    assert res.success is False
+    assert "not found" in res.error.lower()
+
+
+def test_tool_save_macro_empty_validation(context):
+    res_no_name = save_macro({"name": "", "steps": [{"tool": "a", "args": {}}]}, context)
+    assert res_no_name.success is False
+
+    res_no_steps = save_macro({"name": "empty_steps", "steps": []}, context)
+    assert res_no_steps.success is False
+
+
+# ---------------------------------------------------------------------------
+# 7. Conversational Tools: Ask User, Answer, Address Term
+# ---------------------------------------------------------------------------
+
+def test_tool_ask_user(context):
+    res = ask_user({"question": "Would you like to save this file?"}, context)
+    assert res.success is True
+    assert res.message == "Would you like to save this file?"
+
+
+def test_tool_answer_short_and_detail(context):
+    res = answer({
+        "text": "Water boils at 100 degrees Celsius.",
+        "detail": "At standard atmospheric pressure (1 atm or 101.3 kPa), the boiling point of pure water is 100 °C (212 °F).",
+    }, context)
+    assert res.success is True
+    assert res.message == "Water boils at 100 degrees Celsius."
+    assert res.data["detail"] == "At standard atmospheric pressure (1 atm or 101.3 kPa), the boiling point of pure water is 100 °C (212 °F)."
+
+
+def test_tool_set_address_term_valid(context):
+    context.confirm_callback = lambda prompt: True
+    res = set_address_term({"address_term": "Sam"}, context)
+    assert res.success is True
+    assert context.memory.get_address_term() == "Sam"
+
+
+def test_tool_set_address_term_disallowed_phrase(context):
+    res = set_address_term({"address_term": "a cab"}, context)
+    assert res.success is False
+    assert "invalid" in res.error.lower()

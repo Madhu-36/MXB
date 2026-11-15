@@ -129,17 +129,22 @@ MXB/
 │   ├── action_log.jsonl        # Structured action audit log
 │   └── stt_errors.log          # Detailed offline STT error traces
 │
-└── tests/                      # 135 automated tests (pytest)
-    ├── test_persona_and_hud.py       # Persona, follow-up window, pronouns, HUD tests
-    ├── test_planner_and_validator.py # Planner, validator, risk gate, executor tests
-    ├── test_notepad_and_dates.py     # UI typing & relative date tests
-    ├── test_stt.py                   # STT level, normalization & fallback tests
-    ├── test_brain.py                 # Brain coordinator tests
-    ├── test_router.py                # Router unit tests
-    ├── test_skills.py                # Individual skill execution tests
-    ├── test_safety.py                # Permissions and whitelist tests
-    ├── test_memory.py                # Persistent memory store tests
-    └── test_mxb.py                   # Baseline regression tests
+└── tests/                      # 418 automated tests (pytest)
+    ├── test_tools_comprehensive.py         # Full unit & verify tests for all 24 tools
+    ├── test_adversarial_security.py       # Penetration, ADS, reserved device names & escapes
+    ├── test_planner_resilience.py         # JSON repair, 401/429/500 retries & context caps
+    ├── test_orchestrator_and_concurrency.py # Multi-step cascades, kill switch & thread safety
+    ├── test_speech_and_conversation_deep.py # Vocative matrix, pronouns, sessions & STT errors
+    ├── test_persona_and_hud.py            # Persona, follow-up window, pronouns, HUD tests
+    ├── test_planner_and_validator.py      # Planner, validator, risk gate, executor tests
+    ├── test_notepad_and_dates.py          # UI typing & relative date tests
+    ├── test_stt.py                        # STT level, normalization & fallback tests
+    ├── test_brain.py                      # Brain coordinator tests
+    ├── test_router.py                     # Router unit tests
+    ├── test_skills.py                     # Individual skill execution tests
+    ├── test_safety.py                     # Permissions and whitelist tests
+    ├── test_memory.py                     # Persistent memory store tests
+    └── test_mxb.py                        # Baseline regression tests
 ```
 
 ---
@@ -243,4 +248,4 @@ python main.py --text --dry-run
 ```powershell
 python -m pytest tests/ -v
 ```
-All 135 unit and integration tests validate the persona rules, follow-up conversation window, pronoun resolution, HUD state machine, tool registration, risk tiers, path boundaries, loop prevention, planner JSON recovery, prompt injection defenses, UI automation, and speech fallback.
+All 418 unit, integration, adversarial, and stress tests validate tool registry capabilities, persona rules, vocative pronunciation, follow-up conversation window, pronoun resolution, HUD state machine, risk tiers, path boundaries, Alternate Data Stream (ADS) rejection, Windows reserved device names, loop prevention, planner JSON recovery, prompt injection defenses, UI automation, thread safety, and speech fallback.

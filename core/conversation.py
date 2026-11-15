@@ -121,5 +121,8 @@ def extract_referents_from_actions(recent_actions: list[dict[str, Any]]) -> dict
                 referents["last_duration"] = f"{args['seconds']} seconds"
             elif "minutes" in args:
                 referents["last_duration"] = f"{args['minutes']} minutes"
+            elif "duration" in args:
+                unit = args.get("unit", "minute")
+                referents["last_duration"] = f"{args['duration']} {unit}s"
 
     return referents

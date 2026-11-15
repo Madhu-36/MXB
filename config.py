@@ -100,6 +100,8 @@ DISALLOWED_NAME_PHRASES: set[str] = {
     "soon",
     "sometime",
     "asap",
+    "right now",
+    "at 5",
     "crazy",
     "stupid",
     "maybe",
