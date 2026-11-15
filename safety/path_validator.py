@@ -1,0 +1,100 @@
+"""Path security validation and boundary enforcement for MXB.
+
+Restricts file operations strictly to allowed user directory roots
+(Documents, Desktop, Downloads, Pictures, MXB project root, and approved folders),
+rejecting traversal attacks, alternate data streams, and unauthorized paths.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import config
+
+WINDOWS_RESERVED_NAMES = {
+    "con", "prn", "aux", "nul",
+    "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
+}
+
+
+def get_allowed_roots(custom_folders: dict[str, str] | None = None) -> list[Path]:
+    """Return all allowed root directory paths."""
+    roots = list(config.ALLOWED_ROOTS)
+    if custom_folders:
+        for folder_path in custom_folders.values():
+            try:
+                p = Path(folder_path).resolve()
+                if p.exists() and p.is_dir() and p not in roots:
+                    roots.append(p)
+            except Exception:
+                pass
+    return roots
+
+
+def validate_and_resolve_path(
+    path_str: str,
+    custom_folders: dict[str, str] | None = None,
+    allow_relative_to_default: bool = True,
+) -> tuple[bool, Path | None, str]:
+    """Validate that a path string stays strictly within allowed roots.
+
+    Args:
+        path_str: User or model supplied path string.
+        custom_folders: Optional user-approved folder dictionary from memory.
+        allow_relative_to_default: If True, relative paths resolve in DEFAULT_SAVE_DIR.
+
+    Returns:
+        tuple[bool, Path | None, str]: (is_valid, resolved_path, error_reason)
+    """
+    clean = str(path_str).strip()
+    if not clean:
+        return False, None, "Path string is empty."
+
+    # 1. Reject Alternate Data Streams (contains colon after drive letter)
+    if ":" in clean[2:]:
+        return False, None, f"Rejected path containing alternate data stream: {clean}"
+
+    # 2. Reject directory traversal syntax
+    parts = clean.replace("\\", "/").split("/")
+    if ".." in parts:
+        return False, None, f"Rejected path traversal with '..' sequence: {clean}"
+
+    # 3. Check Windows reserved device names (CON, PRN, AUX, NUL, COM1, etc.)
+    for part in parts:
+        name_only = part.split(".")[0].lower()
+        if name_only in WINDOWS_RESERVED_NAMES:
+            return False, None, f"Rejected reserved Windows device name: {part}"
+
+    # 4. Resolve into absolute Path
+    target_path = Path(clean)
+    if not target_path.is_absolute():
+        if allow_relative_to_default:
+            target_path = (config.DEFAULT_SAVE_DIR / target_path).resolve()
+        else:
+            target_path = (config.PROJECT_DIR / target_path).resolve()
+    else:
+        target_path = target_path.resolve()
+
+    # 5. Check against allowed root boundaries
+    allowed_roots = get_allowed_roots(custom_folders)
+    is_contained = False
+    for root in allowed_roots:
+        resolved_root = root.resolve()
+        try:
+            target_path.relative_to(resolved_root)
+            is_contained = True
+            break
+        except ValueError:
+            continue
+
+    if not is_contained:
+        allowed_names = [r.name for r in allowed_roots]
+        return False, None, (
+            f"Path '{clean}' resolves outside allowed folders ({', '.join(allowed_names)}). "
+            f"Resolved to: {target_path}"
+        )
+
+    return True, target_path, ""

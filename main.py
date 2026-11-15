@@ -1,163 +1,440 @@
+"""MXB (Machine eXecutive Brain) – Main Entry Point.
+
+Usage:
+    python main.py             # Voice mode with JARVIS-style HUD (Push-to-talk on F9, Esc to quit)
+    python main.py --text      # Text interactive loop (no microphone needed)
+    python main.py --silent    # Disable spoken voice output
+    python main.py --dry-run   # Preview AI plans without executing them
+    python main.py --no-hud    # Disable Tkinter HUD window (headless console only)
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
 import os
 import sys
+import threading
+import time
+import traceback
+from pathlib import Path
 
-if getattr(sys, "frozen", False):
-    # A windowed build has no console (sys.stdout/stderr are None), and libraries that print
-    # progress bars, like the first Whisper model download, would crash. Log that output instead.
+import config
+from core.brain import Brain
+from core.conversation import ConversationSession, is_conversation_exit_phrase
+from hud.controller import HeadlessHUD, HUDController
+from hud.state import HUDState
+from memory.store import Memory
+from safety.logger import log_action
+from voice.tts import Speaker
+
+
+def text_loop(brain: Brain, hud: HUDController | None = None) -> None:
+    """Run interactive text loop."""
+    print(f"\n{config.ASSISTANT_NAME} – Text Mode (Type 'quit' or 'exit' to leave)")
+    if brain.dry_run:
+        print("[DRY-RUN ACTIVE] Plans will be validated and displayed, but not executed.")
+    print("Type a command:\n")
+
+    while True:
+        try:
+            user_input = input("You> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print("\nGoodbye!")
+            brain.process("quit")
+            break
+
+        if not user_input:
+            continue
+
+        if user_input.lower() in ("quit", "exit", "bye"):
+            farewell = f"Goodbye, {config.ADDRESS_TERM}." if config.ADDRESS_TERM else "Goodbye!"
+            print(f"{config.ASSISTANT_NAME}> {farewell}")
+            if hud:
+                hud.set_reply(farewell)
+                hud.set_state(HUDState.SPEAKING)
+            if brain.speaker and hasattr(brain.speaker, "say"):
+                brain.speaker.say(farewell)
+            break
+
+        try:
+            if hud:
+                hud.set_transcript(user_input)
+                hud.set_state(HUDState.THINKING)
+
+            result = brain.process(user_input)
+
+            # Only print result if brain didn't already display it
+            if not result.reply.startswith("Plan rejected"):
+                print(f"{config.ASSISTANT_NAME}> {result.reply}")
+        except Exception as exc:
+            print(f"\n[Execution Error] {exc}")
+            traceback.print_exc()
+            if brain.speaker and hasattr(brain.speaker, "say"):
+                brain.speaker.say(f"Apologies, an error occurred, {config.ADDRESS_TERM}.")
+
+
+def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[bool] | None = None) -> None:
+    """Run push-to-talk voice loop with F9 hotkey, automatic follow-up conversation window, and Esc kill switch."""
     try:
-        from utils.paths import logs_dir
-        _console_path = logs_dir() / "console.log"
-        if _console_path.exists() and _console_path.stat().st_size > 5 * 1024 * 1024:
-            _console_path.replace(_console_path.with_name("console.log.1"))
-        _console = open(_console_path, "a", encoding="utf-8", buffering=1)
-    except Exception:
-        _console = open(os.devnull, "w", encoding="utf-8")
-    for _name in ("stdout", "stderr"):
-        if getattr(sys, _name) is None:
-            setattr(sys, _name, _console)
-
-if __name__ == "__main__" and "--smoke-test" in sys.argv:
-    # Build check (packaging/build.ps1): import everything, verify bundled files, exit 0/1. No UI.
-    from utils.smoke_test import run_from_argv
-    sys.exit(run_from_argv(sys.argv))
-
-from PySide6.QtWidgets import QApplication, QMessageBox
-from ui.hud import FloatingHUD
-from ui.tray import MXBTray
-from ui.chat import ChatWindow
-from ui.marks_overlay import MarksOverlay
-from engine.audio import VoicePipeline
-from engine.command_bus import CommandBus
-from safety.hotkeys import GlobalHotkeyListener
-from utils.llm_builder import LLMBuilder
-from utils.diagnostics import SystemDiagnostics
-from utils.logger import log
-from utils.paths import load_config as app_load_config
-from utils.version import __version__
-
-
-def load_config():
-    config = app_load_config()
-    if not config:
-        log.warning("Could not load config.json. Using defaults.")
-    return config
-
-
-def run_first_time_setup(config: dict) -> dict:
-    """Shows the setup wizard once (skipped with MXB_SKIP_SETUP=1). Returns the saved config."""
-    if config.get("setup_complete") or os.environ.get("MXB_SKIP_SETUP"):
-        return config
-    from ui.setup_wizard import SetupWizard
-    SetupWizard(config).exec()
-    return load_config() or config
-
-
-def main():
-    log.info("=" * 55)
-    log.info(f"Starting Machine eXecutive Brain (MXB v{__version__})...")
-    log.info("=" * 55)
-
-    # Qt first, so the first-run wizard shows before diagnostics, models and the microphone start
-    app = QApplication(sys.argv)
-    app.setApplicationName("MXB")
-    app.setQuitOnLastWindowClosed(False)
-
-    # One MXB at a time (autostart + a manual launch would fight over the mic and hotkeys)
-    from utils.single_instance import acquire
-    instance_lock = acquire()
-    if instance_lock is None:
-        log.info("MXB is already running; exiting this copy.")
-        QMessageBox.information(None, "MXB", "MXB is already running. Look for its icon in the system tray.")
+        import keyboard as kb
+    except ImportError:
+        print("ERROR: 'keyboard' library not found. Falling back to text mode.")
+        text_loop(brain, hud)
         return
 
-    config = run_first_time_setup(load_config())
-
-    # 1. Pre-flight Diagnostics
-    health = SystemDiagnostics.get_health_report()
-    if not health.get("microphone_active"):
-        log.warning("[CRITICAL] No active microphone detected! You can still use the chat window.")
-    if not health.get("ollama_running") and not health.get("nvidia_build_active"):
-        log.warning("[WARNING] Neither Ollama nor NVIDIA Build API is active. Only fast-path commands will work.")
-
-    # 2. Optional custom local model. Off by default: its Modelfile pulls the 4.7 GB llama3.1 base,
-    #    and the router uses llm.local_model unless you point it at "mxb-brain".
-    if health.get("ollama_running") and config.get("llm", {}).get("build_custom_model", False):
-        try:
-            LLMBuilder().ensure_build()
-        except Exception as e:
-            log.warning(f"LLMBuilder notice: {e}")
-
-    # 4. Floating HUD
-    hud = FloatingHUD()
-    hud.show()
-
-    # 5. Command Bus: the single brain entry point shared by voice and text
-    bus = CommandBus(config)
-
-    # 5b. v4 services: scheduler, phone remote (off until asked), plugins, number overlay
-    overlay = MarksOverlay()
-    bus.executor.ui_hooks["show_marks"] = overlay.show_requested.emit
-    bus.executor.ui_hooks["hide_marks"] = overlay.hide_requested.emit
-    bus.start_services()
     try:
-        log.info(bus.executor.skills.describe())
-    except Exception as e:
-        log.warning(f"Plugins: {e}")
+        import numpy as np
+        import sounddevice as sd
+    except ImportError:
+        print("ERROR: 'sounddevice' or 'numpy' not found. Falling back to text mode.")
+        text_loop(brain, hud)
+        return
 
-    # 5c. Local model: load it now, in the background, so the user's first command isn't the slow one
-    if health.get("ollama_running") and not bus.router.llm.cloud_available():
-        import threading
-        threading.Thread(target=bus.router.llm.warm_up, name="llm-warmup", daemon=True).start()
-        from utils.model_setup import is_too_small
-        if is_too_small(bus.router.llm.local_model):
-            log.warning(f"LLM: {bus.router.llm.local_model} is too small to plan multi-step requests reliably. "
-                        "Run scripts\\upgrade_brain.bat for a 4B model (benchmarked before it switches).")
+    try:
+        from stt import transcribe
+    except ImportError:
+        print("ERROR: 'stt' module could not be imported. Falling back to text mode.")
+        traceback.print_exc()
+        text_loop(brain, hud)
+        return
 
-    # 6. Core Voice Pipeline (feeds transcripts into the bus, keeps listening while MXB works)
-    voice_pipeline = VoicePipeline(config, bus=bus)
-    voice_pipeline.vad_status_changed.connect(hud.update_status)
-    voice_pipeline.transcription_ready.connect(hud.update_transcript)
-    voice_pipeline.action_feedback.connect(hud.update_action)
-    voice_pipeline.mic_level_signal.connect(hud.update_mic_level)
-    bus.reply_ready.connect(lambda text, _src: hud.update_action(text.splitlines()[0] if text else ""))
-    bus.confirmation_requested.connect(lambda q: hud.update_action(f"CONFIRM: {q}  (say yes / no)"))
-    voice_pipeline.start()
-    # v4.3: meeting notes reuse the speech model the voice pipeline already loaded
-    from engine.meetings import whisper_transcriber
-    bus.executor.services["transcribe"] = whisper_transcriber(lambda: getattr(voice_pipeline, "whisper_model", None))
+    print(f"\n{config.ASSISTANT_NAME} – Voice Mode")
+    print(f"Hold [{config.PUSH_TO_TALK_KEY.upper()}] to start or speak when idle.")
+    print(f"After {config.ASSISTANT_NAME} speaks, follow-up listening stays active for {config.CONVERSATION_WINDOW:.0f}s.")
+    print(f"Press [{config.KILL_SWITCH_KEY.upper()}] to immediately cancel or quit.")
+    print(f"STT Language: {config.STT_LANGUAGE} | Provider: {config.LLM_PROVIDER}\n")
 
-    # 7. Chat window (type to MXB, see replies, Stop / Yes / No buttons)
-    chat = ChatWindow(bus, voice_pipeline)
-    if config.get("ui", {}).get("open_chat_on_start", True):
-        chat.show()
+    sample_rate = config.AUDIO_SAMPLE_RATE
+    channels = config.AUDIO_CHANNELS
+    dtype = config.AUDIO_DTYPE
+    device = config.INPUT_DEVICE
 
-    # 8. System Tray Icon (also owns "quit", so a verified update can close MXB from a worker thread)
-    tray = MXBTray(hud, voice_pipeline, chat=chat, bus=bus)
-    bus.executor.ui_hooks["quit_app"] = tray.quit_requested.emit
-    tray.show()
+    # Rolling pre-buffer configuration
+    block_duration = 0.05  # 50 ms blocks
+    block_samples = int(sample_rate * block_duration)
+    pre_buffer_blocks = int(config.PRE_BUFFER_SECONDS / block_duration)
+    pre_buffer: collections.deque[np.ndarray] = collections.deque(maxlen=pre_buffer_blocks)
 
-    # 8a. MCP servers from config connect in the background (their tools become MXB actions)
-    from engine.mcp_client import load_server_specs
-    if config.get("mcp", {}).get("enabled", True) and load_server_specs(config):
-        import threading
-        threading.Thread(target=lambda: log.info("MCP: " + bus.executor.mcp.start().replace("\n", " | ")),
-                         name="mcp-start", daemon=True).start()
+    try:
+        stream = sd.InputStream(
+            samplerate=sample_rate,
+            channels=channels,
+            dtype=dtype,
+            device=device,
+            blocksize=block_samples,
+        )
+        stream.start()
+    except Exception as exc:
+        print(f"\n[Microphone Error] Could not initialize input stream: {exc}")
+        traceback.print_exc()
+        if brain.speaker and hasattr(brain.speaker, "say"):
+            brain.speaker.say("Microphone initialization error.")
+        print("Falling back to text mode.\n")
+        text_loop(brain, hud)
+        return
 
-    # 8b. Quiet daily update check: announces in chat only when a newer release exists
-    update_cfg = config.get("update", {})
-    if update_cfg.get("check_on_start", True):
-        from utils.updater import check_in_background
-        check_in_background(lambda text: bus.announce(text, speak=False),
-                            repo=update_cfg.get("repo", "Madhu-36/MXB"))
+    session = ConversationSession(window_duration=config.CONVERSATION_WINDOW, hud=hud)
+    if hud:
+        hud.set_state(HUDState.IDLE)
 
-    # 9. Global Safety Controls & Hotkeys
-    hotkeys = GlobalHotkeyListener(config, voice_pipeline, on_open_chat=chat.toggle_requested.emit)
-    hotkeys.start()
+    # Threshold for energy-based voice activity detection during follow-up window
+    vad_energy_threshold = 0.02
+    silence_limit_sec = 0.9
 
-    log.info(f"MXB v{__version__} initialized: voice + text + phone, agent, memory, automation active.")
-    code = app.exec()
-    instance_lock.unlock()
-    sys.exit(code)
+    try:
+        while is_running is None or (is_running and is_running[0]):
+            # 1. Global Emergency Kill Switch
+            if kb.is_pressed(config.KILL_SWITCH_KEY):
+                print(f"\n[Kill Switch] Exiting {config.ASSISTANT_NAME}...")
+                if brain.speaker and hasattr(brain.speaker, "stop"):
+                    brain.speaker.stop()
+                if brain.speaker and hasattr(brain.speaker, "say"):
+                    brain.speaker.say(f"Goodbye, {config.ADDRESS_TERM}.")
+                log_action("kill_switch_pressed")
+                session.close()
+                if is_running is not None:
+                    is_running[0] = False
+                break
+
+            # 2. Mute microphone capture while MXB is actively speaking to prevent audio feedback
+            if brain.speaker and hasattr(brain.speaker, "is_speaking") and brain.speaker.is_speaking:
+                if hud and hud.snapshot.state != HUDState.SPEAKING:
+                    hud.set_state(HUDState.SPEAKING)
+                pre_buffer.clear()
+                time.sleep(0.04)
+                continue
+
+            # Read a 50ms block from the audio input stream
+            data, overflowed = stream.read(block_samples)
+
+            # ---------------------------------------------------------------
+            # Mode A: Push-to-Talk (Hold F9)
+            # ---------------------------------------------------------------
+            if kb.is_pressed(config.PUSH_TO_TALK_KEY):
+                session.close()
+
+                if brain.speaker and hasattr(brain.speaker, "stop"):
+                    brain.speaker.stop()
+
+                print("🎤 Listening... (hold F9, release when done)")
+                if hud:
+                    hud.set_state(HUDState.LISTENING)
+
+                press_start = time.time()
+                recording_chunks: list[np.ndarray] = list(pre_buffer)
+                recording_chunks.append(data.copy())
+
+                while kb.is_pressed(config.PUSH_TO_TALK_KEY):
+                    chunk, _ = stream.read(block_samples)
+                    recording_chunks.append(chunk.copy())
+
+                press_duration = time.time() - press_start
+                if press_duration < config.MIN_UTTERANCE_SECONDS:
+                    print("Hold F9 a bit longer")
+                    if hud:
+                        hud.set_countdown(0.0)
+                        hud.set_state(HUDState.IDLE)
+                    pre_buffer.clear()
+                    continue
+
+                # Post-roll recording to prevent clipping trailing syllables
+                post_roll_start = time.time()
+                while time.time() - post_roll_start < config.POST_BUFFER_SECONDS:
+                    chunk, _ = stream.read(block_samples)
+                    recording_chunks.append(chunk.copy())
+
+                pre_buffer.clear()
+
+                if not recording_chunks:
+                    continue
+
+                audio_data = np.concatenate(recording_chunks, axis=0).flatten()
+                print("Processing speech...")
+                if hud:
+                    hud.set_state(HUDState.THINKING)
+
+                try:
+                    text = transcribe(audio_data, engine=config.STT_ENGINE)
+                    if not text:
+                        if hud:
+                            hud.set_state(HUDState.IDLE)
+                        continue
+
+                    if hud:
+                        hud.set_transcript(text)
+
+                    # Process utterance through Brain
+                    result = brain.process(text)
+                    print(f"{config.ASSISTANT_NAME}> {result.reply}")
+
+                    # After speaking, open follow-up conversation window!
+                    session.start(config.CONVERSATION_WINDOW)
+
+                except Exception as err:
+                    print(f"\n[Voice Processing Error] {err}")
+                    traceback.print_exc()
+                    if brain.speaker and hasattr(brain.speaker, "say"):
+                        brain.speaker.say(f"Apologies, I encountered an error, {config.ADDRESS_TERM}.")
+                    log_action("voice_process_error", {"error": str(err)})
+                    if hud:
+                        hud.set_state(HUDState.IDLE)
+                continue
+
+            # ---------------------------------------------------------------
+            # Mode B: Follow-Up Conversation Window (Hands-Free Listening)
+            # ---------------------------------------------------------------
+            if session.active:
+                remaining = session.tick()
+                if remaining <= 0.0:
+                    continue
+
+                # Calculate RMS audio energy of the incoming block
+                rms = float(np.sqrt(np.mean(data**2)))
+
+                if rms > vad_energy_threshold:
+                    # Speech detected during follow-up window!
+                    print("🎤 Speech detected (follow-up)...")
+                    if hud:
+                        hud.set_state(HUDState.LISTENING)
+
+                    follow_chunks: list[np.ndarray] = list(pre_buffer)
+                    follow_chunks.append(data.copy())
+
+                    silence_start: float | None = None
+                    max_follow_speech_sec = 10.0
+                    follow_start = time.time()
+
+                    while time.time() - follow_start < max_follow_speech_sec:
+                        chunk, _ = stream.read(block_samples)
+                        follow_chunks.append(chunk.copy())
+                        chunk_rms = float(np.sqrt(np.mean(chunk**2)))
+
+                        if chunk_rms < vad_energy_threshold:
+                            if silence_start is None:
+                                silence_start = time.time()
+                            elif time.time() - silence_start >= silence_limit_sec:
+                                # Silence threshold reached, stop recording
+                                break
+                        else:
+                            silence_start = None
+
+                    pre_buffer.clear()
+                    if not follow_chunks:
+                        continue
+
+                    audio_data = np.concatenate(follow_chunks, axis=0).flatten()
+                    print("Processing follow-up...")
+                    if hud:
+                        hud.set_state(HUDState.THINKING)
+
+                    try:
+                        text = transcribe(audio_data, engine=config.STT_ENGINE)
+                        if not text:
+                            session.start(config.CONVERSATION_WINDOW)
+                            continue
+
+                        if hud:
+                            hud.set_transcript(text)
+
+                        # Check if user said an exit phrase (e.g. "that's all", "never mind")
+                        if is_conversation_exit_phrase(text):
+                            ack = f"Understood, {config.ADDRESS_TERM}. Standing by."
+                            print(f"{config.ASSISTANT_NAME}> {ack}")
+                            session.close()
+                            if hud:
+                                hud.set_reply(ack)
+                                hud.set_state(HUDState.SPEAKING)
+                            if brain.speaker and hasattr(brain.speaker, "say"):
+                                brain.speaker.say(ack)
+                            continue
+
+                        # Execute follow-up command
+                        result = brain.process(text)
+                        print(f"{config.ASSISTANT_NAME}> {result.reply}")
+
+                        # Re-arm follow-up window for subsequent turns
+                        session.start(config.CONVERSATION_WINDOW)
+
+                    except Exception as err:
+                        print(f"\n[Follow-up Error] {err}")
+                        traceback.print_exc()
+                        session.close()
+                        if hud:
+                            hud.set_state(HUDState.IDLE)
+                else:
+                    pre_buffer.append(data.copy())
+                    time.sleep(0.01)
+                continue
+
+            # ---------------------------------------------------------------
+            # Mode C: Idle Standby (Buffering rolling audio)
+            # ---------------------------------------------------------------
+            pre_buffer.append(data.copy())
+            time.sleep(0.01)
+
+    finally:
+        try:
+            stream.stop()
+            stream.close()
+        except Exception:
+            pass
+
+
+def cli_confirm(prompt: str) -> bool:
+    """Console/Voice confirmation prompt for ASK tier actions."""
+    print(f"\n⚠️  CONFIRMATION REQUIRED: {prompt}")
+    ans = input("Proceed? [y/N]: ").strip().lower()
+    return ans in ("y", "yes")
+
+
+def main() -> None:
+    """CLI Entry point for MXB."""
+    parser = argparse.ArgumentParser(description=f"{config.ASSISTANT_NAME} – Machine eXecutive Brain")
+    parser.add_argument("--text", action="store_true", help="Launch interactive text mode (mic not required)")
+    parser.add_argument("--silent", action="store_true", help="Disable text-to-speech output")
+    parser.add_argument("--dry-run", action="store_true", help="Preview AI plans without executing them")
+    parser.add_argument("--no-hud", action="store_true", help="Disable Tkinter HUD window (headless console)")
+    args = parser.parse_args()
+
+    print(r"""
+  __  ____  ______
+ |  \/  \ \/ /  _ \
+ | |\/| |\  /| |_) |
+ | |  | |/  \|  _ <
+ |_|  |_/_/\_\_| \_\
+  Machine eXecutive Brain (MXB)
+""")
+
+    speaker: Speaker | None = None
+    if not args.silent and not config.SILENT_MODE:
+        try:
+            speaker = Speaker()
+        except Exception as exc:
+            print(f"Warning: TTS initialization failed ({exc}). Running silently.")
+
+    # Determine HUD mode
+    use_gui_hud = config.HUD_ENABLED and not args.no_hud and not args.text
+    hud_ctrl: HUDController
+
+    if use_gui_hud:
+        try:
+            import tkinter as tk
+            from hud.window import HUDWindow
+            hud_ctrl = HUDController()
+        except Exception as err:
+            print(f"[Warning] GUI HUD unavailable ({err}). Running headless.")
+            hud_ctrl = HeadlessHUD()
+            use_gui_hud = False
+    else:
+        hud_ctrl = HeadlessHUD()
+
+    memory = Memory()
+    brain = Brain(
+        memory=memory,
+        speaker=speaker,
+        confirm_callback=cli_confirm,
+        dry_run=args.dry_run,
+        hud=hud_ctrl,
+    )
+
+    log_action("session_start", {
+        "mode": "text" if args.text else "voice",
+        "dry_run": args.dry_run,
+        "hud": use_gui_hud,
+    })
+
+    if args.text:
+        text_loop(brain, hud_ctrl)
+    elif use_gui_hud:
+        # Run HUD on the main thread and voice loop on a background worker thread
+        root = tk.Tk()
+        hud_window = HUDWindow(root, hud_ctrl)
+
+        is_running = [True]
+        voice_thread = threading.Thread(
+            target=voice_loop,
+            args=(brain, hud_ctrl, is_running),
+            daemon=True,
+            name="MXB-VoiceLoop",
+        )
+        voice_thread.start()
+
+        try:
+            import keyboard as kb
+            kb.add_hotkey(
+                config.HUD_HOTKEY,
+                lambda: root.after(0, hud_window.toggle_visibility),
+            )
+        except Exception:
+            pass
+
+        try:
+            root.mainloop()
+        except KeyboardInterrupt:
+            is_running[0] = False
+    else:
+        voice_loop(brain, hud_ctrl)
 
 
 if __name__ == "__main__":

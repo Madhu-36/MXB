@@ -1,35 +1,23 @@
-__pycache__/
-*.pyc
+# Virtual environments
 .venv/
-memory_bank.json
-debug_recording.wav
-logs/
-.env
-llm/.modelfile_hash
-make_commits.py
-config/*.enc
-*.enc
-permissions.json
-memory_bank.export.json
-tests/_test_temp_files/
-mxb_memory.db
-mxb_knowledge.db
-undo_journal.json
-schedules.json
-routines.json
-remote.json
-audit.log.jsonl*
-.ci-data/
-dist/
-build/
-*.spec.bak
-bench/results/
-.build-venv/
-packaging/mxb.ico
-*.lock
-mxb.lock
-update_state.json
-activity.db*
+venv/
+env/
 
-# On-device voice models (downloaded by utils/fetch_models.py)
-models/
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local data & logs (runtime)
+data/*.log
+data/*.jsonl
+data/memory.json
+
+# IDEs
+.vscode/
+.idea/

@@ -1,0 +1,181 @@
+"""Central coordinator (Brain) for MXB: AI Planner, Validator, Executor, and Fast Router."""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+import config
+from core.context_builder import build_planner_context
+from core.executor import PlanExecutionResult, execute_plan
+from core.planner import LLMClient, Planner
+from core.router import Router
+from core.validator import PlanValidationResult, validate_plan
+from memory.store import Memory
+from safety.logger import log_action
+from safety.permissions import PermissionTier
+from skills import load_all_skills
+from skills.base import SkillContext, SkillResult, ToolExecutionContext
+
+
+class Brain:
+    """The central executive brain coordinates AI planning, deterministic validation,
+    risk gating, execution, and fallback routing.
+    """
+
+    def __init__(
+        self,
+        memory: Memory | None = None,
+        router: Router | None = None,
+        speaker: Any | None = None,
+        confirm_callback: Callable[[str], bool] | None = None,
+        planner: Planner | None = None,
+        dry_run: bool = False,
+        hud: Any | None = None,
+    ) -> None:
+        self.memory: Memory = memory or Memory()
+        self.speaker = speaker
+        self.confirm_callback = confirm_callback
+        self.dry_run = dry_run
+        self.planner: Planner = planner or Planner()
+        self.hud = hud
+        self._llm_fallback_announced: bool = False
+
+        # Load legacy skills for fast regex router fallback
+        if router is None:
+            all_skills = load_all_skills()
+            self.legacy_router = Router(skills=all_skills)
+        else:
+            self.legacy_router = router
+
+        # Recent conversational and execution history
+        self.conversation_history: list[dict[str, str]] = []
+        self.recent_actions: list[dict[str, Any]] = []
+
+    def process(self, raw_input: str) -> SkillResult:
+        """Process a natural language user command through AI Planner -> Validator -> Risk Gate -> Executor.
+
+        If the LLM is unreachable or disabled, seamlessly falls back to the fast regex router.
+        """
+        text = raw_input.strip()
+        if not text:
+            reply = "I didn't catch that."
+            if self.speaker and hasattr(self.speaker, "say"):
+                self.speaker.say(reply)
+            return SkillResult(reply=reply, success=False, tier=PermissionTier.READ_ONLY)
+
+        # Apply known phrase corrections from memory
+        corrected = self.memory.get_correction(text)
+        if corrected:
+            log_action("applied_correction", {"original": text, "corrected": corrected})
+            text = corrected
+
+        log_action("process_input", {"text": text, "dry_run": self.dry_run})
+
+        if self.hud and hasattr(self.hud, "set_transcript"):
+            from hud.state import HUDState
+            self.hud.set_transcript(text)
+            self.hud.set_state(HUDState.THINKING)
+
+        # Step 1: Build context for planner
+        context_data = build_planner_context(
+            memory=self.memory,
+            conversation_history=self.conversation_history,
+            recent_actions=self.recent_actions,
+        )
+
+        # Step 2: Attempt AI Planning
+        plan = self.planner.plan(text, context_data)
+
+        # Step 3: Handle LLM Unreachability / Fallback
+        if plan is None:
+            if not self._llm_fallback_announced:
+                notice = "LLM planner unavailable, using fast router."
+                print(f"[Notice] {notice}")
+                if self.speaker and hasattr(self.speaker, "say"):
+                    self.speaker.say(notice)
+                self._llm_fallback_announced = True
+
+            legacy_context = SkillContext(
+                memory=self.memory,
+                speaker=self.speaker,
+                confirm_callback=self.confirm_callback,
+            )
+            legacy_result = self.legacy_router.route(text, legacy_context)
+
+            # Record turn
+            self.conversation_history.append({"user": text, "assistant": legacy_result.reply})
+            if self.hud and hasattr(self.hud, "set_reply"):
+                from hud.state import HUDState
+                self.hud.set_reply(legacy_result.reply)
+                self.hud.set_state(HUDState.SPEAKING)
+            if self.speaker and hasattr(self.speaker, "say"):
+                self.speaker.say(config.format_for_speech(legacy_result.reply))
+            return legacy_result
+
+        # Step 4: Validate proposed plan through deterministic risk gate
+        custom_folders = self.memory.data.get("favourite_folders", {})
+        custom_whitelist = set(self.memory.get_app_whitelist())
+        val_result: PlanValidationResult = validate_plan(
+            plan,
+            custom_folders=custom_folders,
+            custom_whitelist=custom_whitelist,
+        )
+
+        if not val_result.is_valid:
+            error_details = "; ".join(val_result.errors)
+            reject_msg = f"Plan rejected for safety: {error_details}"
+            print(f"❌ {reject_msg}")
+            log_action("plan_rejected", {"plan": plan, "errors": val_result.errors})
+            if self.hud and hasattr(self.hud, "set_reply"):
+                from hud.state import HUDState
+                self.hud.set_reply("I cannot perform that request safely.")
+                self.hud.set_state(HUDState.SPEAKING)
+            if self.speaker and hasattr(self.speaker, "say"):
+                self.speaker.say(config.format_for_speech("I cannot perform that request safely."))
+            return SkillResult(reply=reject_msg, success=False, tier=PermissionTier.ASK_FIRST)
+
+        # Step 5: Execute plan with per-step verification
+        tool_ctx = ToolExecutionContext(
+            memory=self.memory,
+            speaker=self.speaker,
+            confirm_callback=self.confirm_callback,
+            dry_run=self.dry_run,
+            recent_actions=self.recent_actions,
+            hud=self.hud,
+        )
+
+        exec_result: PlanExecutionResult = execute_plan(val_result, tool_ctx)
+
+        # Step 6: Update conversation and action history
+        self.conversation_history.append({"user": text, "assistant": exec_result.reply})
+        self.recent_actions.append({
+            "request": text,
+            "understood": plan.get("understood"),
+            "success": exec_result.success,
+            "steps_count": len(plan.get("steps", [])),
+        })
+
+        for s in plan.get("steps", []):
+            self.recent_actions.append({
+                "tool": s.get("tool"),
+                "args": s.get("args", {}),
+                "success": exec_result.success,
+            })
+
+        if self.hud and hasattr(self.hud, "set_reply"):
+            from hud.state import HUDState
+            self.hud.set_reply(exec_result.reply)
+            if exec_result.detail:
+                self.hud.set_detail(exec_result.detail)
+            self.hud.set_state(HUDState.SPEAKING)
+
+        data_res: dict[str, Any] = {}
+        if exec_result.detail:
+            data_res["detail"] = exec_result.detail
+
+        return SkillResult(
+            reply=exec_result.reply,
+            success=exec_result.success,
+            tier=PermissionTier.SAFE_ACTION,
+            data=data_res,
+        )
