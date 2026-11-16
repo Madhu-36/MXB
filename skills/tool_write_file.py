@@ -43,7 +43,9 @@ def write_file(args: dict[str, Any], context: ToolExecutionContext) -> ToolResul
 
     # If file exists, this is an ASK tier action (overwrite confirmation)
     if target_path.exists():
-        if context.confirm_callback:
+        if getattr(context, "plan_confirmed", False):
+            pass  # Already approved at plan level
+        elif context.confirm_callback:
             approved = context.confirm_callback(
                 f"File '{target_path.name}' already exists in {target_path.parent.name}. Overwrite it?"
             )

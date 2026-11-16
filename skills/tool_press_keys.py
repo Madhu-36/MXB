@@ -33,7 +33,9 @@ def press_keys(args: dict[str, Any], context: ToolExecutionContext) -> ToolResul
 
     # If keys are outside the safe allowlist, elevate to ASK
     if keys not in SAFE_KEYS_ALLOWLIST:
-        if context.confirm_callback:
+        if getattr(context, "plan_confirmed", False):
+            pass  # Already confirmed at plan level
+        elif context.confirm_callback:
             approved = context.confirm_callback(f"Press key shortcut '{keys}'?")
             if not approved:
                 return ToolResult(success=False, message=f"User declined keypress '{keys}'.", error="Confirmation rejected")

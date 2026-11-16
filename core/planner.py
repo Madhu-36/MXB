@@ -18,14 +18,28 @@ from typing import Any, Callable
 import config
 from safety.logger import log_action
 
-# Cached system prompt
+# Cached system prompt and key
 _SYSTEM_PROMPT_CACHE: str | None = None
+_SYSTEM_PROMPT_CACHE_KEY: tuple[str, str, str, str] | None = None
+
+
+def invalidate_planner_prompt_cache() -> None:
+    """Invalidate cached planner system prompt to force reload on config change."""
+    global _SYSTEM_PROMPT_CACHE, _SYSTEM_PROMPT_CACHE_KEY
+    _SYSTEM_PROMPT_CACHE = None
+    _SYSTEM_PROMPT_CACHE_KEY = None
 
 
 def get_planner_system_prompt() -> str:
     """Load system prompt and persona guidelines with dynamic config interpolation."""
-    global _SYSTEM_PROMPT_CACHE
-    if _SYSTEM_PROMPT_CACHE is None:
+    global _SYSTEM_PROMPT_CACHE, _SYSTEM_PROMPT_CACHE_KEY
+    current_key = (
+        config.ASSISTANT_NAME,
+        config.USER_NAME,
+        config.ADDRESS_TERM,
+        config.ADDRESS_TERM_SPOKEN,
+    )
+    if _SYSTEM_PROMPT_CACHE is None or _SYSTEM_PROMPT_CACHE_KEY != current_key:
         planner_file = config.PROMPTS_DIR / "planner.md"
         persona_file = config.PROMPTS_DIR / "persona.md"
 
@@ -45,6 +59,7 @@ def get_planner_system_prompt() -> str:
             .replace("{ADDRESS_TERM}", config.ADDRESS_TERM)
             .replace("{ADDRESS_TERM_SPOKEN}", config.ADDRESS_TERM_SPOKEN)
         )
+        _SYSTEM_PROMPT_CACHE_KEY = current_key
     return _SYSTEM_PROMPT_CACHE
 
 
@@ -220,6 +235,7 @@ class Planner:
         Attempts LLM query with one automatic retry if output is invalid JSON.
         Returns parsed plan dictionary, or None if LLM is unreachable.
         """
+        system_prompt = get_planner_system_prompt()
         user_prompt = (
             f"User spoken transcript: \"{transcript}\"\n\n"
             f"Context:\n{json.dumps(context_data, indent=2)}\n\n"
@@ -227,7 +243,7 @@ class Planner:
         )
 
         try:
-            raw_output = self.client.call(self.system_prompt, user_prompt)
+            raw_output = self.client.call(system_prompt, user_prompt)
         except Exception as exc:
             log_action("planner_llm_call_failed", {"error": str(exc), "provider": self.client.provider})
             return None

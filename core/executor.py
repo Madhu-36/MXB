@@ -110,6 +110,8 @@ def execute_plan(
                 "risk": validation_result.overall_risk.value,
             })
             return PlanExecutionResult(success=False, reply=cancel_reply, error_message="User denied confirmation")
+        else:
+            context.plan_confirmed = True
 
     # Speak immediate acknowledgement ("On it") so there is no silent pause
     if not context.dry_run:
@@ -240,7 +242,17 @@ def execute_plan(
             )
 
     # All steps completed and verified!
-    final_reply = plan.get("reply") or "Done."
+    final_reply = plan.get("reply") or ""
+    # If the answer tool was executed, prefer its output if plan reply is empty or generic
+    for step_log in step_results:
+        if step_log.get("tool") == "answer" and step_log.get("message"):
+            if not final_reply or final_reply.lower() in ("done.", "done", "executed.", "executed successfully."):
+                final_reply = step_log["message"]
+                break
+
+    if not final_reply:
+        final_reply = "Done."
+
     print(f"\nMXB> {final_reply}\n")
     if context.hud and hasattr(context.hud, "set_reply"):
         context.hud.set_reply(final_reply)

@@ -262,8 +262,6 @@ APP_WHITELIST: set[str] = {
     "calc",
     "explorer",
     "file explorer",
-    "cmd",
-    "powershell",
     "mspaint",
     "paint",
     "wordpad",

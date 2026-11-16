@@ -46,10 +46,12 @@ def set_address_term(args: dict[str, Any], context: ToolExecutionContext) -> Too
         else config.ADDRESS_TERM
     )
 
-    # 2. Voice confirmation prompt before saving
+    # 2. Voice confirmation prompt before saving (unless already confirmed at plan level)
     prompt = f"You'd like me to call you {formatted_name} from now on. Is that right?"
     confirmed = False
-    if context.confirm_callback:
+    if getattr(context, "plan_confirmed", False):
+        confirmed = True
+    elif context.confirm_callback:
         confirmed = bool(context.confirm_callback(prompt))
 
     # Anything unclear counts as no

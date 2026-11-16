@@ -44,9 +44,12 @@ def open_app(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
     custom_whitelist = set(context.memory.get_app_whitelist())
     allowed, resolved_exe = check_app_allowed(app_name, custom_whitelist=custom_whitelist)
 
-    # If unapproved, ask user confirmation
+    # If unapproved, ask user confirmation (unless already approved at the plan gate)
     if not allowed:
-        if context.confirm_callback:
+        if getattr(context, "plan_confirmed", False):
+            context.memory.add_to_app_whitelist(app_name)
+            allowed = True
+        elif context.confirm_callback:
             approved = context.confirm_callback(f"{app_name} isn't on my allowed list. Add it?")
             if approved:
                 context.memory.add_to_app_whitelist(app_name)

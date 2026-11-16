@@ -13,11 +13,22 @@ from __future__ import annotations
 import argparse
 import collections
 import os
+import re
 import sys
 import threading
 import time
 import traceback
 from pathlib import Path
+from typing import Any, Callable
+
+# Enable line buffering on Windows so stdout is never stuck in block-buffers
+try:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(line_buffering=True)
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(line_buffering=True)
+except Exception:
+    pass
 
 import config
 from core.brain import Brain
@@ -74,7 +85,13 @@ def text_loop(brain: Brain, hud: HUDController | None = None) -> None:
                 brain.speaker.say(f"Apologies, an error occurred, {config.ADDRESS_TERM}.")
 
 
-def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[bool] | None = None) -> None:
+def voice_loop(
+    brain: Brain,
+    hud: HUDController | None = None,
+    is_running: list[bool] | None = None,
+    root: Any | None = None,
+    active_stream_holder: list[Any] | None = None,
+) -> None:
     """Run push-to-talk voice loop with F9 hotkey, automatic follow-up conversation window, and Esc kill switch."""
     try:
         import keyboard as kb
@@ -99,11 +116,11 @@ def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[
         text_loop(brain, hud)
         return
 
-    print(f"\n{config.ASSISTANT_NAME} – Voice Mode")
-    print(f"Hold [{config.PUSH_TO_TALK_KEY.upper()}] to start or speak when idle.")
-    print(f"After {config.ASSISTANT_NAME} speaks, follow-up listening stays active for {config.CONVERSATION_WINDOW:.0f}s.")
-    print(f"Press [{config.KILL_SWITCH_KEY.upper()}] to immediately cancel or quit.")
-    print(f"STT Language: {config.STT_LANGUAGE} | Provider: {config.LLM_PROVIDER}\n")
+    print(f"\n{config.ASSISTANT_NAME} – Voice Mode", flush=True)
+    print(f"Hold [{config.PUSH_TO_TALK_KEY.upper()}] to start or speak when idle.", flush=True)
+    print(f"After {config.ASSISTANT_NAME} speaks, follow-up listening stays active for {config.CONVERSATION_WINDOW:.0f}s.", flush=True)
+    print(f"Press [{config.KILL_SWITCH_KEY.upper()}] to immediately cancel or quit.", flush=True)
+    print(f"STT Language: {config.STT_LANGUAGE} | Provider: {config.LLM_PROVIDER}\n", flush=True)
 
     sample_rate = config.AUDIO_SAMPLE_RATE
     channels = config.AUDIO_CHANNELS
@@ -125,6 +142,8 @@ def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[
             blocksize=block_samples,
         )
         stream.start()
+        if active_stream_holder is not None:
+            active_stream_holder[0] = stream
     except Exception as exc:
         print(f"\n[Microphone Error] Could not initialize input stream: {exc}")
         traceback.print_exc()
@@ -146,7 +165,7 @@ def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[
         while is_running is None or (is_running and is_running[0]):
             # 1. Global Emergency Kill Switch
             if kb.is_pressed(config.KILL_SWITCH_KEY):
-                print(f"\n[Kill Switch] Exiting {config.ASSISTANT_NAME}...")
+                print(f"\n[Kill Switch] Exiting {config.ASSISTANT_NAME}...", flush=True)
                 if brain.speaker and hasattr(brain.speaker, "stop"):
                     brain.speaker.stop()
                 if brain.speaker and hasattr(brain.speaker, "say"):
@@ -155,6 +174,11 @@ def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[
                 session.close()
                 if is_running is not None:
                     is_running[0] = False
+                if root:
+                    try:
+                        root.after(0, root.destroy)
+                    except Exception:
+                        pass
                 break
 
             # 2. Mute microphone capture while MXB is actively speaking to prevent audio feedback
@@ -334,6 +358,8 @@ def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[
             time.sleep(0.01)
 
     finally:
+        if active_stream_holder is not None:
+            active_stream_holder[0] = None
         try:
             stream.stop()
             stream.close()
@@ -341,11 +367,141 @@ def voice_loop(brain: Brain, hud: HUDController | None = None, is_running: list[
             pass
 
 
+AFFIRMATIVE_TERMS = {
+    "yes", "yeah", "yep", "sure", "proceed", "go ahead",
+    "add it", "do it", "confirm", "okay", "ok", "please do",
+    "allow", "approve", "accept", "positive",
+}
+
+NEGATIVE_TERMS = {
+    "no", "nope", "cancel", "dont", "don't", "stop",
+    "never mind", "nevermind", "abort", "negative", "deny", "reject",
+}
+
+
 def cli_confirm(prompt: str) -> bool:
-    """Console/Voice confirmation prompt for ASK tier actions."""
-    print(f"\n⚠️  CONFIRMATION REQUIRED: {prompt}")
-    ans = input("Proceed? [y/N]: ").strip().lower()
-    return ans in ("y", "yes")
+    """Console fallback confirmation prompt for ASK tier actions."""
+    print(f"\n⚠️  CONFIRMATION REQUIRED: {prompt}", flush=True)
+    try:
+        ans = input("Proceed? [y/N]: ").strip().lower()
+        return ans in ("y", "yes")
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+def make_confirm_handler(
+    is_text: bool,
+    hud: HUDController | None = None,
+    speaker: Any | None = None,
+    active_stream_holder: list[Any] | None = None,
+) -> Callable[[str], bool]:
+    """Create an intelligent confirmation handler suitable for text or voice mode."""
+    if is_text:
+        return cli_confirm
+
+    def voice_confirm(prompt: str) -> bool:
+        print(f"\n⚠️  VOICE CONFIRMATION REQUIRED: {prompt}", flush=True)
+
+        if hud:
+            hud.set_reply(prompt)
+            hud.set_state(HUDState.SPEAKING)
+
+        if speaker and hasattr(speaker, "say"):
+            speaker.say(config.format_for_speech(prompt))
+            time.sleep(0.3)
+            # Wait until MXB finishes speaking prompt
+            while speaker and hasattr(speaker, "is_speaking") and speaker.is_speaking:
+                time.sleep(0.05)
+
+        if hud:
+            hud.set_state(HUDState.LISTENING)
+
+        print("🎤 Listening for voice confirmation ('yes' / 'no')...", flush=True)
+
+        try:
+            import keyboard as kb
+            import numpy as np
+            import sounddevice as sd
+            from stt import transcribe
+
+            sample_rate = config.AUDIO_SAMPLE_RATE
+            block_samples = int(sample_rate * 0.05)
+            listen_timeout = 6.0
+            vad_threshold = 0.02
+            silence_limit = 0.8
+
+            stream = None
+            own_stream = False
+            if active_stream_holder and active_stream_holder[0]:
+                stream = active_stream_holder[0]
+            else:
+                try:
+                    stream = sd.InputStream(
+                        samplerate=sample_rate,
+                        channels=config.AUDIO_CHANNELS,
+                        dtype=config.AUDIO_DTYPE,
+                        device=config.INPUT_DEVICE,
+                        blocksize=block_samples,
+                    )
+                    stream.start()
+                    own_stream = True
+                except Exception:
+                    stream = None
+
+            if not stream:
+                return False
+
+            chunks: list[np.ndarray] = []
+            speech_detected = False
+            silence_start: float | None = None
+            start_time = time.time()
+
+            try:
+                while time.time() - start_time < listen_timeout:
+                    if kb.is_pressed(config.KILL_SWITCH_KEY):
+                        return False
+
+                    data, _ = stream.read(block_samples)
+                    energy = float(np.sqrt(np.mean(data**2)))
+
+                    if kb.is_pressed(config.PUSH_TO_TALK_KEY) or energy > vad_threshold:
+                        speech_detected = True
+                        chunks.append(data.copy())
+                        silence_start = None
+                    elif speech_detected:
+                        chunks.append(data.copy())
+                        if silence_start is None:
+                            silence_start = time.time()
+                        elif time.time() - silence_start >= silence_limit:
+                            break
+                    time.sleep(0.01)
+
+                if chunks:
+                    audio_arr = np.concatenate(chunks, axis=0).flatten()
+                    recognized = transcribe(audio_arr, engine=config.STT_ENGINE).strip().lower()
+                    print(f'Voice confirmation captured: "{recognized}"', flush=True)
+
+                    if recognized:
+                        words = set(re.findall(r"\w+", recognized))
+                        if any(w in words or term in recognized for w in AFFIRMATIVE_TERMS for term in [w]):
+                            return True
+                        if any(w in words or term in recognized for w in NEGATIVE_TERMS for term in [w]):
+                            return False
+
+            finally:
+                if own_stream and stream:
+                    try:
+                        stream.stop()
+                        stream.close()
+                    except Exception:
+                        pass
+
+        except Exception as exc:
+            print(f"[Voice Confirmation Exception] {exc}", flush=True)
+
+        return False
+
+    return voice_confirm
 
 
 def main() -> None:
@@ -389,11 +545,19 @@ def main() -> None:
     else:
         hud_ctrl = HeadlessHUD()
 
+    active_stream_holder: list[Any] = [None]
+    confirm_handler = make_confirm_handler(
+        is_text=args.text,
+        hud=hud_ctrl,
+        speaker=speaker,
+        active_stream_holder=active_stream_holder,
+    )
+
     memory = Memory()
     brain = Brain(
         memory=memory,
         speaker=speaker,
-        confirm_callback=cli_confirm,
+        confirm_callback=confirm_handler,
         dry_run=args.dry_run,
         hud=hud_ctrl,
     )
@@ -412,9 +576,19 @@ def main() -> None:
         hud_window = HUDWindow(root, hud_ctrl)
 
         is_running = [True]
+
+        def terminate_app():
+            is_running[0] = False
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+        root.protocol("WM_DELETE_WINDOW", terminate_app)
+
         voice_thread = threading.Thread(
             target=voice_loop,
-            args=(brain, hud_ctrl, is_running),
+            args=(brain, hud_ctrl, is_running, root, active_stream_holder),
             daemon=True,
             name="MXB-VoiceLoop",
         )
@@ -434,7 +608,7 @@ def main() -> None:
         except KeyboardInterrupt:
             is_running[0] = False
     else:
-        voice_loop(brain, hud_ctrl)
+        voice_loop(brain, hud_ctrl, is_running=None, root=None, active_stream_holder=active_stream_holder)
 
 
 if __name__ == "__main__":

@@ -135,10 +135,18 @@ class Brain:
             return SkillResult(reply=reject_msg, success=False, tier=PermissionTier.ASK_FIRST)
 
         # Step 5: Execute plan with per-step verification
+        def _check_abort() -> bool:
+            try:
+                import keyboard as kb
+                return kb.is_pressed(config.KILL_SWITCH_KEY)
+            except Exception:
+                return False
+
         tool_ctx = ToolExecutionContext(
             memory=self.memory,
             speaker=self.speaker,
             confirm_callback=self.confirm_callback,
+            is_abort_requested=_check_abort,
             dry_run=self.dry_run,
             recent_actions=self.recent_actions,
             hud=self.hud,

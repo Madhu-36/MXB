@@ -129,7 +129,8 @@ MXB/
 │   ├── action_log.jsonl        # Structured action audit log
 │   └── stt_errors.log          # Detailed offline STT error traces
 │
-└── tests/                      # 418 automated tests (pytest)
+└── tests/                      # 428 automated tests (pytest)
+    ├── test_architecture_fixes.py        # Single confirmation semantics, voice confirm & kill switch wiring
     ├── test_tools_comprehensive.py         # Full unit & verify tests for all 24 tools
     ├── test_adversarial_security.py       # Penetration, ADS, reserved device names & escapes
     ├── test_planner_resilience.py         # JSON repair, 401/429/500 retries & context caps

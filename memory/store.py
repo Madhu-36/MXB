@@ -141,6 +141,11 @@ class Memory:
                 config.ADDRESS_TERM_SPOKEN = spoken.strip()
         self.save()
         log_action("address_term_updated", {"address_term": clean, "spoken": spoken})
+        try:
+            from core.planner import invalidate_planner_prompt_cache
+            invalidate_planner_prompt_cache()
+        except ImportError:
+            pass
 
     def get_user_name(self) -> str:
         """Get user's full name (defaults to 'Madhu')."""
@@ -155,3 +160,8 @@ class Memory:
             config.USER_NAME = clean
         self.save()
         log_action("user_name_updated", {"user_name": clean})
+        try:
+            from core.planner import invalidate_planner_prompt_cache
+            invalidate_planner_prompt_cache()
+        except ImportError:
+            pass

@@ -20,6 +20,7 @@ class Speaker:
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._is_speaking = False
+        self._engine: Any | None = None
         self._thread = threading.Thread(target=self._worker, daemon=True, name="MXB-Speaker")
         self._thread.start()
 
@@ -43,6 +44,11 @@ class Speaker:
         self._stop_event.set()
         with self._lock:
             self._queue.clear()
+        if self._engine is not None:
+            try:
+                self._engine.stop()
+            except Exception:
+                pass
 
     def _worker(self) -> None:
         """Background loop reading from queue and synthesizing audio."""
@@ -51,6 +57,7 @@ class Speaker:
             engine = pyttsx3.init()
             engine.setProperty("rate", self.rate)
             engine.setProperty("volume", self.volume)
+            self._engine = engine
         except Exception as exc:
             log_action("tts_init_failed", {"error": str(exc)})
             return

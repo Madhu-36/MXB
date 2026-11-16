@@ -198,7 +198,7 @@ def transcribe(audio: np.ndarray, engine: str = "auto") -> str:
 
             if not _OFFLINE_FAILURE_SHOWN:
                 # Print exactly ONE short line once per session as requested
-                print("[STT Notice] Offline Whisper unavailable (WinError 4551); using Google fallback. See data/stt_errors.log")
+                print("[STT Notice] Offline Whisper unavailable (WinError 4551); using Google fallback. See data/stt_errors.log", flush=True)
                 _OFFLINE_FAILURE_SHOWN = True
 
             log_action("stt_offline_failed", {"error": str(exc)})
@@ -214,16 +214,16 @@ def transcribe(audio: np.ndarray, engine: str = "auto") -> str:
                 engine_used = "google-speech"
         except Exception as exc:
             tb_formatted = traceback.format_exc()
-            print(f"[STT Error] Google Web Speech fallback error: {exc}")
+            print(f"[STT Error] Google Web Speech fallback error: {exc}", flush=True)
             _log_stt_error_to_file(tb_formatted)
             log_action("stt_fallback_failed", {"error": str(exc)})
 
     # Print recognition result
     if text:
-        print(f'You said: "{text}"')
+        print(f'You said: "{text}"', flush=True)
         log_action("transcribe_success", {"engine": engine_used, "text": text})
     else:
-        print("Could not understand audio (or no speech detected).")
+        print("Could not understand audio (or no speech detected).", flush=True)
         log_action("transcribe_empty", {"engine": engine})
 
     return text
