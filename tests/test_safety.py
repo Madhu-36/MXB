@@ -51,3 +51,31 @@ def test_log_action(tmp_path, monkeypatch):
     assert entry["action"] == "test_event"
     assert entry["details"]["param"] == 123
     assert "timestamp" in entry
+
+
+def test_legacy_write_note_rejects_traversal_and_reserved_names(tmp_path, monkeypatch):
+    """Ensure legacy write_note skill validates paths and rejects traversal / reserved names."""
+    import re
+    from memory.store import Memory
+    from skills.base import SkillContext
+    from skills.notes import write_note
+
+    monkeypatch.setattr(config, "DEFAULT_SAVE_DIR", tmp_path)
+    mem = Memory(filepath=tmp_path / "mem.json")
+    ctx = SkillContext(memory=mem)
+
+    pattern = re.compile(
+        r"(?:write|create|save)\s+(?:a\s+)?(?:note|file)\s+(?:called|named|as)\s+"
+        r"(.+?)\s+(?:in\s+(.+?)\s+)?(?:with|containing|that says|saying)\s+(.+)",
+        re.IGNORECASE,
+    )
+
+    m_trav = pattern.search("write note called ../../Windows/evil.txt with pwned")
+    res_trav = write_note(m_trav, ctx)
+    assert res_trav.success is False
+    assert "safely" in res_trav.reply.lower()
+
+    m_res = pattern.search("write note called CON with hello")
+    res_con = write_note(m_res, ctx)
+    assert res_con.success is False
+    assert "reserved" in res_con.reply.lower()

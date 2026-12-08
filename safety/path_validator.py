@@ -23,6 +23,12 @@ WINDOWS_RESERVED_NAMES = {
 def get_allowed_roots(custom_folders: dict[str, str] | None = None) -> list[Path]:
     """Return all allowed root directory paths."""
     roots = list(config.ALLOWED_ROOTS)
+    try:
+        default_dir = Path(config.DEFAULT_SAVE_DIR).resolve()
+        if default_dir not in [r.resolve() for r in roots]:
+            roots.append(default_dir)
+    except Exception:
+        pass
     if custom_folders:
         for folder_path in custom_folders.values():
             try:

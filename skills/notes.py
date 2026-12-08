@@ -7,6 +7,7 @@ from pathlib import Path
 
 import config
 from safety.logger import log_action
+from safety.path_validator import validate_and_resolve_path
 from safety.permissions import PermissionTier
 from skills.base import SkillContext, SkillResult, register_skill
 
@@ -41,23 +42,40 @@ def write_note(match: re.Match[str], context: SkillContext) -> SkillResult:
     if not filename.endswith(".txt") and "." not in filename:
         filename += ".txt"
 
-    filepath = save_dir / filename
-    filepath.parent.mkdir(parents=True, exist_ok=True)
+    raw_target = Path(filename) if Path(filename).is_absolute() else save_dir / filename
+    valid, filepath, path_err = validate_and_resolve_path(
+        str(raw_target),
+        custom_folders=context.memory.data.get("favourite_folders"),
+    )
+    if not valid or not filepath:
+        return SkillResult(
+            reply=f"Cannot save note safely: {path_err}",
+            success=False,
+            tier=PermissionTier.ASK_FIRST,
+        )
 
     # If the file already exists, overwriting is an ASK_FIRST action
-    if filepath.exists() and context.confirm_callback:
-        confirmed = context.confirm_callback(
-            f"File '{filename}' already exists. Are you sure you want to overwrite it?"
-        )
-        if not confirmed:
-            log_action("overwrite_cancelled", {"path": str(filepath)})
+    if filepath.exists():
+        if context.confirm_callback:
+            confirmed = context.confirm_callback(
+                f"File '{filename}' already exists. Are you sure you want to overwrite it?"
+            )
+            if not confirmed:
+                log_action("overwrite_cancelled", {"path": str(filepath)})
+                return SkillResult(
+                    reply=f"Action cancelled. Did not overwrite {filename}.",
+                    success=False,
+                    tier=PermissionTier.ASK_FIRST,
+                )
+        else:
             return SkillResult(
-                reply=f"Action cancelled. Did not overwrite {filename}.",
+                reply=f"File '{filename}' already exists and requires confirmation to overwrite.",
                 success=False,
                 tier=PermissionTier.ASK_FIRST,
             )
 
     try:
+        filepath.parent.mkdir(parents=True, exist_ok=True)
         filepath.write_text(content, encoding="utf-8")
         log_action("write_note", {"path": str(filepath), "bytes": len(content)})
         return SkillResult(

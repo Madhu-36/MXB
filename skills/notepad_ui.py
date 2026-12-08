@@ -12,12 +12,13 @@ from core.window_control import (
     type_safely_into_foreground,
 )
 from safety.logger import log_action
+from safety.path_validator import validate_and_resolve_path
 from safety.permissions import PermissionTier
 from skills.base import SkillContext, SkillResult, register_skill
 
 
-def _resolve_save_path(filename: str, folder_name: str | None, context: SkillContext) -> Path:
-    """Resolve destination folder and filename into a complete Path object."""
+def _resolve_save_path(filename: str, folder_name: str | None, context: SkillContext) -> tuple[Path | None, str]:
+    """Resolve destination folder and filename into a validated Path object."""
     clean_fn = filename.strip()
     if not clean_fn.endswith(".txt") and "." not in clean_fn:
         clean_fn += ".txt"
@@ -35,8 +36,16 @@ def _resolve_save_path(filename: str, folder_name: str | None, context: SkillCon
         elif clean_folder in ("downloads", "download"):
             save_dir = Path.home() / "Downloads"
 
-    save_dir.mkdir(parents=True, exist_ok=True)
-    return save_dir / clean_fn
+    candidate = Path(clean_fn) if Path(clean_fn).is_absolute() else save_dir / clean_fn
+    valid, resolved, err = validate_and_resolve_path(
+        str(candidate),
+        custom_folders=context.memory.data.get("favourite_folders"),
+    )
+    if not valid or not resolved:
+        return None, err
+
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    return resolved, ""
 
 
 # 1. Composite: Open Notepad, Type Text, and Save As in one command
@@ -69,7 +78,9 @@ def notepad_type_and_save(match: re.Match[str], context: SkillContext) -> SkillR
         return SkillResult(reply=type_msg, success=False, tier=PermissionTier.SAFE_ACTION)
 
     # Step 3: Save file
-    target_path = _resolve_save_path(filename, folder_name, context)
+    target_path, path_err = _resolve_save_path(filename, folder_name, context)
+    if not target_path:
+        return SkillResult(reply=f"Invalid save path: {path_err}", success=False, tier=PermissionTier.ASK_FIRST)
     saved, save_msg = save_notepad_file(target_path, context.confirm_callback)
 
     if saved:
@@ -129,7 +140,9 @@ def notepad_save(match: re.Match[str], context: SkillContext) -> SkillResult:
     filename = match.group(1).strip()
     folder_name = match.group(2) if match.lastindex >= 2 and match.group(2) else None
 
-    target_path = _resolve_save_path(filename, folder_name, context)
+    target_path, path_err = _resolve_save_path(filename, folder_name, context)
+    if not target_path:
+        return SkillResult(reply=f"Invalid save path: {path_err}", success=False, tier=PermissionTier.ASK_FIRST)
     saved, save_msg = save_notepad_file(target_path, context.confirm_callback)
 
     return SkillResult(
