@@ -351,3 +351,28 @@ def test_free_form_shopping_list_plan(memory, tmp_path):
     res = brain.process(utterance)
     assert res.success is True
     assert res.reply == "Saved groceries on your desktop."
+
+
+def test_validator_handles_malformed_types_enums_and_bad_names():
+    """Validator should gracefully reject malformed confidence, step types, enums, and disallowed names."""
+    res_conf = validate_plan({"confidence": "very high", "steps": []})
+    assert res_conf.is_valid is False
+    assert any("numeric" in e for e in res_conf.errors)
+
+    res_step_str = validate_plan({"confidence": 0.9, "steps": ["open notepad"]})
+    assert res_step_str.is_valid is False
+    assert any("JSON object" in e for e in res_step_str.errors)
+
+    res_args_list = validate_plan({"confidence": 0.9, "steps": [{"tool": "open_app", "args": ["notepad"]}]})
+    assert res_args_list.is_valid is False
+
+    res_bool_int = validate_plan({"confidence": 0.9, "steps": [{"tool": "set_timer", "args": {"duration": True}}]})
+    assert res_bool_int.is_valid is False
+
+    res_enum = validate_plan({"confidence": 0.9, "steps": [{"tool": "get_datetime", "args": {"query_type": "century"}}]})
+    assert res_enum.is_valid is False
+    assert any("expected one of" in e for e in res_enum.errors)
+
+    res_bad_name = validate_plan({"confidence": 0.9, "steps": [{"tool": "set_address_term", "args": {"address_term": "a cab"}}]})
+    assert res_bad_name.is_valid is False
+    assert any("valid 1-2 word name" in e for e in res_bad_name.errors)

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import config
 from safety.path_validator import validate_and_resolve_path
 from safety.permissions import check_app_allowed
 from skills import get_all_tools, load_all_skills
@@ -37,8 +38,11 @@ class PlanValidationResult:
 
 
 def _validate_arg_schema(args: dict[str, Any], schema: dict[str, Any]) -> list[str]:
-    """Validate argument types and required fields against JSON Schema."""
+    """Validate argument types, enum constraints, and required fields against JSON Schema."""
     errors: list[str] = []
+    if not isinstance(args, dict):
+        return ["Field 'args' must be a dictionary."]
+
     required = schema.get("required", [])
     for req in required:
         if req not in args or args[req] is None or args[req] == "":
@@ -47,15 +51,24 @@ def _validate_arg_schema(args: dict[str, Any], schema: dict[str, Any]) -> list[s
     properties = schema.get("properties", {})
     for k, v in args.items():
         if k in properties:
-            expected_type = properties[k].get("type")
+            prop_schema = properties[k]
+            expected_type = prop_schema.get("type")
             if expected_type == "string" and not isinstance(v, str):
                 errors.append(f"Argument '{k}' must be a string, got {type(v).__name__}")
-            elif expected_type in ("integer", "number") and not isinstance(v, (int, float)):
+            elif expected_type in ("integer", "number") and (isinstance(v, bool) or not isinstance(v, (int, float))):
                 errors.append(f"Argument '{k}' must be a number, got {type(v).__name__}")
+            elif expected_type == "boolean" and not isinstance(v, bool):
+                errors.append(f"Argument '{k}' must be a boolean, got {type(v).__name__}")
             elif expected_type == "array" and not isinstance(v, list):
                 errors.append(f"Argument '{k}' must be a list, got {type(v).__name__}")
             elif expected_type == "object" and not isinstance(v, dict):
                 errors.append(f"Argument '{k}' must be a dict, got {type(v).__name__}")
+
+            allowed_enum = prop_schema.get("enum")
+            if allowed_enum is not None:
+                val_to_check = v.lower() if isinstance(v, str) else v
+                if val_to_check not in allowed_enum:
+                    errors.append(f"Argument '{k}' has invalid value '{v}'; expected one of {allowed_enum}")
     return errors
 
 
@@ -87,15 +100,24 @@ def validate_plan(
             errors=["Plan root must be a JSON object."],
         )
 
-    confidence = float(plan.get("confidence", 0.0))
+    raw_confidence = plan.get("confidence", 0.0)
+    try:
+        if isinstance(raw_confidence, bool):
+            raise TypeError("confidence cannot be boolean")
+        confidence = float(raw_confidence)
+    except (ValueError, TypeError):
+        errors.append(f"Field 'confidence' must be numeric, got {raw_confidence!r}.")
+        confidence = 0.0
+
     clarify = plan.get("clarify")
     steps = plan.get("steps", [])
 
     # If clarifying question is asked, no steps are required
     if clarify and not steps:
         return PlanValidationResult(
-            is_valid=True,
-            overall_risk=RiskTier.SAFE,
+            is_valid=len(errors) == 0,
+            overall_risk=RiskTier.SAFE if len(errors) == 0 else RiskTier.BLOCKED,
+            errors=errors,
             human_steps=["Ask clarifying question"],
             sanitized_plan=plan,
         )
@@ -108,10 +130,17 @@ def validate_plan(
     if len(steps) > 8:
         errors.append(f"Plan exceeds maximum limit of 8 steps (got {len(steps)}).")
 
-    # 3. Detect loops & consecutive identical steps
+    # 3. Validate step dictionary structure and detect consecutive duplicate loops
     last_step_repr = None
     for idx, step in enumerate(steps):
-        current_repr = (step.get("tool"), repr(sorted(step.get("args", {}).items())))
+        if not isinstance(step, dict):
+            errors.append(f"Step {idx + 1} must be a JSON object, got {type(step).__name__}.")
+            return PlanValidationResult(is_valid=False, overall_risk=RiskTier.BLOCKED, errors=errors)
+        raw_args = step.get("args", {})
+        if not isinstance(raw_args, dict):
+            errors.append(f"Step {idx + 1} 'args' must be a JSON object, got {type(raw_args).__name__}.")
+            return PlanValidationResult(is_valid=False, overall_risk=RiskTier.BLOCKED, errors=errors)
+        current_repr = (step.get("tool"), repr(sorted(raw_args.items())))
         if current_repr == last_step_repr:
             errors.append(f"Rejected loop: Step {idx + 1} is identical to Step {idx}.")
         last_step_repr = current_repr
@@ -181,7 +210,9 @@ def validate_plan(
 
         if tool_name == "set_address_term":
             step_risk = RiskTier.ASK
-            new_term = args.get("address_term", "").strip()
+            new_term = args.get("address_term", "").strip() if isinstance(args.get("address_term"), str) else ""
+            if not config.is_valid_name_phrase(new_term):
+                errors.append(f"Step {step_num} (set_address_term): '{new_term}' is not a valid 1-2 word name phrase.")
             ask_reasons.append(f"call you '{new_term}' from now on")
 
         # Escalate overall risk tier
@@ -235,8 +266,30 @@ def _format_human_step(step_num: int, tool_name: str, args: dict[str, Any]) -> s
         return f"{step_num}. Check datetime ({args.get('query_type', 'date')})"
     if tool_name == "set_timer":
         return f"{step_num}. Set timer for {args.get('duration', '')} {args.get('unit', 'minute')}(s)"
+    if tool_name == "set_reminder":
+        return f"{step_num}. Set reminder in {args.get('minutes', 5)} min: \"{args.get('message', '')}\""
     if tool_name == "clipboard_set":
         return f"{step_num}. Copy text to clipboard"
     if tool_name == "clipboard_get":
         return f"{step_num}. Read text from clipboard"
+    if tool_name == "list_dir":
+        return f"{step_num}. List directory: {args.get('dirpath', '') or 'Documents'}"
+    if tool_name == "focus_window":
+        return f"{step_num}. Focus window matching: {args.get('window_title', '')}"
+    if tool_name == "get_active_window":
+        return f"{step_num}. Check active window title and process"
+    if tool_name == "remember":
+        return f"{step_num}. Remember '{args.get('key', '')}'"
+    if tool_name == "forget":
+        return f"{step_num}. Forget '{args.get('key', '')}'"
+    if tool_name == "save_macro":
+        return f"{step_num}. Save macro '{args.get('name', '')}'"
+    if tool_name == "run_macro":
+        return f"{step_num}. Run macro '{args.get('name', '')}'"
+    if tool_name == "set_address_term":
+        return f"{step_num}. Address user as '{args.get('address_term', '')}'"
+    if tool_name == "answer":
+        return f"{step_num}. Answer user question"
+    if tool_name == "ask_user":
+        return f"{step_num}. Ask user: \"{args.get('question', '')}\""
     return f"{step_num}. Run {tool_name} with {args}"
