@@ -152,6 +152,34 @@ def test_custom_user_folder_lifecycle(tmp_path):
     assert valid_revoked is False
 
 
+def test_path_resolves_user_folder_shorthands_and_blocks_home_escapes(tmp_path):
+    """Ensure Desktop/..., ~/Downloads/..., and custom aliases resolve properly while ~/.ssh fails."""
+    from pathlib import Path
+
+    valid_desk, res_desk, _ = validate_and_resolve_path("Desktop/groceries.txt")
+    assert valid_desk is True
+    assert res_desk == (Path.home() / "Desktop" / "groceries.txt").resolve()
+
+    valid_tilde, res_tilde, _ = validate_and_resolve_path("~/Downloads/report.pdf")
+    assert valid_tilde is True
+    assert res_tilde == (Path.home() / "Downloads" / "report.pdf").resolve()
+
+    custom_dir = tmp_path / "WorkDocs"
+    custom_dir.mkdir()
+    valid_alias, res_alias, _ = validate_and_resolve_path(
+        "work/agenda.md", custom_folders={"work": str(custom_dir)}
+    )
+    assert valid_alias is True
+    assert res_alias == (custom_dir / "agenda.md").resolve()
+
+    # Tilde path outside allowed folders (e.g. ~/.ssh or ~) MUST be rejected
+    valid_ssh, _, _ = validate_and_resolve_path("~/.ssh/id_rsa")
+    assert valid_ssh is False
+
+    valid_home_escape, _, _ = validate_and_resolve_path("~/../../Windows/win.ini")
+    assert valid_home_escape is False
+
+
 # ---------------------------------------------------------------------------
 # 4. Blocked Tools & Execution Isolation
 # ---------------------------------------------------------------------------

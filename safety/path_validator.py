@@ -74,15 +74,37 @@ def validate_and_resolve_path(
         if name_only in WINDOWS_RESERVED_NAMES:
             return False, None, f"Rejected reserved Windows device name: {part}"
 
-    # 4. Resolve into absolute Path
-    target_path = Path(clean)
-    if not target_path.is_absolute():
-        if allow_relative_to_default:
-            target_path = (config.DEFAULT_SAVE_DIR / target_path).resolve()
-        else:
-            target_path = (config.PROJECT_DIR / target_path).resolve()
+    # 4. Resolve known user-home shorthands (~/) and known folder prefixes (Desktop/..., Downloads/...)
+    KNOWN_HOME_FOLDERS = {
+        "desktop": "Desktop",
+        "documents": "Documents",
+        "downloads": "Downloads",
+        "pictures": "Pictures",
+    }
+    normalized_rel = clean.replace("\\", "/")
+    if clean == "~":
+        target_path = Path.home().resolve()
+    elif normalized_rel.startswith("~/"):
+        rel_sub = normalized_rel[2:].lstrip("/")
+        target_path = (Path.home() / rel_sub).resolve() if rel_sub else Path.home().resolve()
     else:
-        target_path = target_path.resolve()
+        target_path = Path(clean)
+        if not target_path.is_absolute():
+            first_seg = parts[0].lower()
+            rest_parts = parts[1:]
+            custom_lower = {k.lower(): v for k, v in custom_folders.items()} if custom_folders else {}
+            if first_seg in custom_lower:
+                base_dir = Path(custom_lower[first_seg])
+                target_path = (base_dir / Path(*rest_parts)).resolve() if rest_parts else base_dir.resolve()
+            elif allow_relative_to_default and first_seg in KNOWN_HOME_FOLDERS:
+                base_dir = Path.home() / KNOWN_HOME_FOLDERS[first_seg]
+                target_path = (base_dir / Path(*rest_parts)).resolve() if rest_parts else base_dir.resolve()
+            elif allow_relative_to_default:
+                target_path = (config.DEFAULT_SAVE_DIR / target_path).resolve()
+            else:
+                target_path = (config.PROJECT_DIR / target_path).resolve()
+        else:
+            target_path = target_path.resolve()
 
     # 5. Check against allowed root boundaries
     allowed_roots = get_allowed_roots(custom_folders)
