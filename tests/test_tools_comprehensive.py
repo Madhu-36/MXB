@@ -485,11 +485,14 @@ def test_tool_focus_window_not_found(context):
 
 
 def test_tool_get_active_window(context):
-    with patch("skills.tool_get_active_window.get_foreground_window_title", return_value="Untitled - Notepad"):
+    with patch("skills.tool_get_active_window.get_foreground_window_title", return_value="Untitled - Notepad"), \
+         patch("skills.tool_get_active_window.get_foreground_window_process_name", return_value="notepad.exe"):
         res = get_active_window({}, context)
         assert res.success is True
         assert res.output["title"] == "Untitled - Notepad"
+        assert res.output["process_name"] == "notepad.exe"
         assert "Untitled - Notepad" in res.message
+        assert "notepad.exe" in res.message
 
 
 # ---------------------------------------------------------------------------

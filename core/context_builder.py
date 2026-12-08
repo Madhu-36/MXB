@@ -12,7 +12,7 @@ from typing import Any
 
 import config
 from core.conversation import extract_referents_from_actions
-from core.window_control import get_foreground_window_title
+from core.window_control import get_foreground_window_process_name, get_foreground_window_title
 from memory.store import Memory
 from skills import get_tool_schemas, load_all_skills
 
@@ -36,6 +36,7 @@ def build_planner_context(
 
     now = datetime.datetime.now()
     active_window = get_foreground_window_title()
+    active_process = get_foreground_window_process_name()
 
     # Cap history to last 6 turns
     turns = (conversation_history or [])[-6:]
@@ -65,6 +66,7 @@ def build_planner_context(
     return {
         "current_datetime": now.strftime("%Y-%m-%d %H:%M:%S (%A)"),
         "active_window": active_window or "Unknown",
+        "active_process": active_process or "Unknown",
         "user_name": user_name,
         "address_term": address_term,
         "recent_conversation": turns,

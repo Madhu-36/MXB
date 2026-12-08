@@ -33,6 +33,45 @@ def get_foreground_window_title() -> str:
     return buffer.value
 
 
+def get_foreground_window_process_name() -> str:
+    """Return the executable filename (e.g. 'notepad.exe') owning the active window."""
+    from ctypes import wintypes
+
+    hwnd = _USER32.GetForegroundWindow()
+    if not hwnd:
+        return ""
+
+    pid = wintypes.DWORD(0)
+    _USER32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if not pid.value:
+        return ""
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    hproc = _KERNEL32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    if not hproc:
+        return ""
+
+    try:
+        buf_size = wintypes.DWORD(512)
+        exe_buf = ctypes.create_unicode_buffer(512)
+        if _KERNEL32.QueryFullProcessImageNameW(hproc, 0, exe_buf, ctypes.byref(buf_size)):
+            return Path(exe_buf.value).name
+    except Exception:
+        pass
+    finally:
+        _KERNEL32.CloseHandle(hproc)
+
+    return ""
+
+
+def get_foreground_window_info() -> dict[str, str]:
+    """Return both title and process name of the active foreground window."""
+    return {
+        "title": get_foreground_window_title(),
+        "process_name": get_foreground_window_process_name(),
+    }
+
+
 def find_windows_matching(substring: str) -> list[int]:
     """Find all top-level window handles whose title contains substring (case-insensitive)."""
     clean_sub = substring.strip().lower()
