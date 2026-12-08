@@ -124,3 +124,50 @@ def test_app_approval_flow(tmp_path):
         assert "Opened Chrome" in res.reply
         assert mem.is_app_whitelisted("chrome")
         mock_popen.assert_called_once()
+
+
+def test_type_safely_aborts_mid_way_on_focus_change():
+    """Verify chunked typing aborts immediately if active window focus shifts mid-typing."""
+    from core.window_control import type_safely_into_foreground
+
+    # Initial check: Notepad, Chunk 1 check: Notepad, Chunk 2 check: Chrome!
+    titles = iter(["Untitled - Notepad", "Untitled - Notepad", "Google Chrome"])
+    written_chunks = []
+
+    with patch("core.window_control.get_foreground_window_title", side_effect=lambda: next(titles, "Google Chrome")), \
+         patch("keyboard.write", side_effect=lambda c, delay=0: written_chunks.append(c)):
+        ok, msg = type_safely_into_foreground("abcdefghijklmnop", "notepad", chunk_size=8)
+
+    assert ok is False
+    assert "mid-way" in msg.lower()
+    # Must stop after the first 8-character chunk and never type the second chunk into Chrome!
+    assert written_chunks == ["abcdefgh"]
+
+
+def test_type_safely_aborts_on_kill_switch():
+    """Verify chunked typing stops immediately when abort_check signals True."""
+    from core.window_control import type_safely_into_foreground
+
+    written_chunks = []
+    with patch("core.window_control.get_foreground_window_title", return_value="Untitled - Notepad"), \
+         patch("keyboard.write", side_effect=lambda c, delay=0: written_chunks.append(c)):
+        ok, msg = type_safely_into_foreground(
+            "secret text here", "notepad", abort_check=lambda: True, chunk_size=4
+        )
+
+    assert ok is False
+    assert "kill switch" in msg.lower()
+    assert written_chunks == []
+
+
+def test_save_notepad_fails_closed_when_exists_without_confirm(tmp_path):
+    """Verify save_notepad_file refuses to overwrite existing file if no confirm handler is given."""
+    from core.window_control import save_notepad_file
+
+    target = tmp_path / "existing.txt"
+    target.write_text("important data", encoding="utf-8")
+
+    ok, msg = save_notepad_file(target, confirm_callback=None)
+    assert ok is False
+    assert "confirmation" in msg.lower()
+    assert target.read_text(encoding="utf-8") == "important data"

@@ -4,8 +4,20 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.window_control import type_safely_into_foreground
+from core.window_control import get_foreground_window_title, type_safely_into_foreground
 from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_tool
+
+
+def verify_type_text(args: dict[str, Any], result: ToolResult, context: ToolExecutionContext) -> bool:
+    """Verify typing succeeded and target window remained focused."""
+    if context.dry_run:
+        return True
+    if not result.success:
+        return False
+    expected = args.get("expected_app", "").strip().lower()
+    if not expected:
+        return False
+    return expected in get_foreground_window_title().lower()
 
 
 @register_tool(
@@ -20,6 +32,7 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
         "required": ["text", "expected_app"],
     },
     risk_tier=RiskTier.SAFE,
+    verify_fn=verify_type_text,
 )
 def type_text(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
     text = args.get("text", "")
@@ -31,7 +44,10 @@ def type_text(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult
     if context.dry_run:
         return ToolResult(success=True, message=f"[Dry-Run] Would type {len(text)} chars into '{expected}' window.")
 
-    success, msg = type_safely_into_foreground(text, expected)
+    if context.is_abort_requested:
+        success, msg = type_safely_into_foreground(text, expected, abort_check=context.is_abort_requested)
+    else:
+        success, msg = type_safely_into_foreground(text, expected)
     if success:
         return ToolResult(success=True, message=msg)
     return ToolResult(success=False, error=msg, message=msg)

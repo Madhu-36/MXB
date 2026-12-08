@@ -148,15 +148,20 @@ def ensure_app_foreground(
 def type_safely_into_foreground(
     text: str,
     expected_app_name: str,
+    abort_check: Callable[[], bool] | None = None,
+    chunk_size: int = 8,
 ) -> tuple[bool, str]:
     """Safely type text into the foreground window using keyboard.
 
     Verifies foreground window title matches expected_app_name beforehand,
-    prints exactly what is typed, and aborts if focus changes.
+    checks focus and kill switch between chunks, prints exactly what is typed,
+    and aborts immediately if focus changes mid-way.
 
     Args:
         text: Text string to type.
         expected_app_name: Substring that must be present in the active window title.
+        abort_check: Optional callable returning True when kill switch is active.
+        chunk_size: Maximum characters typed between focus checks.
 
     Returns:
         tuple[bool, str]: (success, status_message)
@@ -170,14 +175,26 @@ def type_safely_into_foreground(
         log_action("typing_aborted_wrong_window", {"expected": expected_app_name, "actual": initial_title})
         return False, msg
 
-    print(f'Typing into {expected_app_name}: "{text}"')
+    print(f'Typing into {expected_app_name}: "{text}"', flush=True)
     log_action("ui_typing_start", {"app": expected_app_name, "chars": len(text)})
 
     try:
-        # Type out characters
-        keyboard.write(text, delay=0.015)
+        chunks = [text[i : i + max(1, chunk_size)] for i in range(0, len(text), max(1, chunk_size))]
+        for idx, chunk in enumerate(chunks):
+            if abort_check and abort_check():
+                msg = "Aborted typing: kill switch activated."
+                log_action("typing_aborted_kill_switch", {"app": expected_app_name, "chunk": idx})
+                return False, msg
 
-        # Check focus did not switch midway
+            curr_title = get_foreground_window_title()
+            if expected_app_name.lower() not in curr_title.lower():
+                msg = f"Aborted typing mid-way: focus changed from '{expected_app_name}' to '{curr_title}'."
+                log_action("typing_focus_lost", {"expected": expected_app_name, "current": curr_title, "chunk": idx})
+                return False, msg
+
+            keyboard.write(chunk, delay=0.015)
+
+        # Final post-typing focus verification
         after_title = get_foreground_window_title()
         if expected_app_name.lower() not in after_title.lower():
             msg = f"Warning: Window focus changed from '{expected_app_name}' to '{after_title}' during typing."
@@ -206,12 +223,16 @@ def save_notepad_file(
     """
     import keyboard
 
-    # 1. Overwrite confirmation
-    if filepath.exists() and confirm_callback:
-        confirmed = confirm_callback(f"File '{filepath.name}' already exists. Overwrite it?")
-        if not confirmed:
-            log_action("save_notepad_overwrite_denied", {"path": str(filepath)})
-            return False, f"Cancelled. Did not overwrite {filepath.name}."
+    # 1. Overwrite confirmation (fail closed when file exists and no confirm handler exists)
+    if filepath.exists():
+        if confirm_callback:
+            confirmed = confirm_callback(f"File '{filepath.name}' already exists. Overwrite it?")
+            if not confirmed:
+                log_action("save_notepad_overwrite_denied", {"path": str(filepath)})
+                return False, f"Cancelled. Did not overwrite {filepath.name}."
+        else:
+            log_action("save_notepad_overwrite_denied_no_callback", {"path": str(filepath)})
+            return False, f"File '{filepath.name}' already exists and requires confirmation to overwrite."
 
     # 2. Ensure Notepad is foreground
     if not ensure_app_foreground("notepad"):
