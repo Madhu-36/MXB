@@ -46,6 +46,7 @@ class ToolExecutionContext:
     recent_actions: list[dict[str, Any]] = field(default_factory=list)
     hud: Any | None = None
     plan_confirmed: bool = False
+    _macro_depth: int = 0
 
     def say(self, text: str) -> None:
         """Helper to speak through the speaker if available, formatted phonetically."""

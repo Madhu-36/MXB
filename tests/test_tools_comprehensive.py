@@ -585,9 +585,41 @@ def test_tool_save_and_run_macro(context):
     assert save_res.success is True
     assert "draft_note" in context.memory.data.get("macros", {})
 
-    run_res = run_macro({"name": "draft_note"}, context)
-    assert run_res.success is True
-    assert len(run_res.output) == 2
+    mock_proc = MagicMock()
+    mock_proc.pid = 4242
+    with patch("subprocess.Popen", return_value=mock_proc), \
+         patch("skills.tool_open_app.find_app_path", return_value="notepad.exe"), \
+         patch("skills.tool_type_text.type_safely_into_foreground", return_value=(True, "Typed")), \
+         patch("skills.tool_type_text.get_foreground_window_title", return_value="Untitled - Notepad"):
+        run_res = run_macro({"name": "draft_note"}, context)
+        assert run_res.success is True
+        assert len(run_res.output) == 2
+
+
+def test_tool_save_macro_rejects_blocked_and_recursive_steps(context):
+    res_blocked = save_macro(
+        {"name": "evil", "steps": [{"tool": "powershell", "args": {"cmd": "whoami"}}]},
+        context,
+    )
+    assert res_blocked.success is False
+    assert "BLOCKED" in res_blocked.error
+
+    res_recursive = save_macro(
+        {"name": "loop", "steps": [{"tool": "run_macro", "args": {"name": "loop"}}]},
+        context,
+    )
+    assert res_recursive.success is False
+    assert "run_macro" in res_recursive.error
+
+
+def test_tool_run_macro_revalidates_tampered_memory_steps(context):
+    # Simulate tampered macro directly written to memory.json bypassing save_macro
+    context.memory.data.setdefault("macros", {})["tampered"] = [
+        {"tool": "write_file", "args": {"filepath": r"C:\Windows\System32\evil.txt", "content": "x"}}
+    ]
+    run_res = run_macro({"name": "tampered"}, context)
+    assert run_res.success is False
+    assert "outside allowed" in run_res.error.lower()
 
 
 def test_tool_run_macro_not_found(context):
