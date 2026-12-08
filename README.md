@@ -59,8 +59,11 @@ MXB/
 ├── stt.py                      # Robust STT pipeline (Whisper + Google fallback)
 ├── mic_test.py                 # Standalone microphone diagnostic utility
 ├── config.py                   # Central settings, paths, language, LLM configs
+├── pyproject.toml              # Project metadata, pytest config & tooling rules
 ├── requirements.txt            # Pinned dependencies
 ├── README.md                   # Documentation & guide
+├── .gitattributes              # Cross-platform LF/CRLF line ending rules
+├── .github/workflows/ci.yml    # Automated Windows CI test pipeline
 │
 ├── prompts/
 │   ├── planner.md              # System prompt and tool planning rules
@@ -129,7 +132,7 @@ MXB/
 │   ├── action_log.jsonl        # Structured action audit log
 │   └── stt_errors.log          # Detailed offline STT error traces
 │
-└── tests/                      # 428 automated tests (pytest)
+└── tests/                      # 461 automated tests (pytest)
     ├── test_architecture_fixes.py        # Single confirmation semantics, voice confirm & kill switch wiring
     ├── test_tools_comprehensive.py         # Full unit & verify tests for all 24 tools
     ├── test_adversarial_security.py       # Penetration, ADS, reserved device names & escapes
@@ -247,6 +250,14 @@ python main.py --text --dry-run
 
 ### 4. Running the Test Suite
 ```powershell
-python -m pytest tests/ -v
+.\.venv\Scripts\python.exe -m pytest -v
 ```
+*(Running via `python -m pytest` is recommended on Windows Smart App Control systems.)*
+
+### 5. Security & Reliability Guarantees
+- **Atomic Memory Persistence**: `Memory.save()` writes via a temporary file + `os.replace()` to prevent JSON corruption and preserves `facts`, `macros`, and identity settings across restarts.
+- **Negative-First Confirmation Parsing**: Voice confirmations require word-boundary matches and fail closed on any negative or ambiguous phrase.
+- **Chunked Safe UI Typing**: `type_text` checks target window focus and the `Esc` kill switch between every 8-character chunk, aborting immediately on focus loss.
+- **No-Shell Application Launching**: Approved desktop apps launch via `subprocess.Popen([...], shell=False)` with shell metacharacter filtering.
+- **Macro Re-Validation**: Saved macros reject blocked or recursive tools and re-run `validate_plan()` and the `ASK` risk gate upon replay.
 All 418 unit, integration, adversarial, and stress tests validate tool registry capabilities, persona rules, vocative pronunciation, follow-up conversation window, pronoun resolution, HUD state machine, risk tiers, path boundaries, Alternate Data Stream (ADS) rejection, Windows reserved device names, loop prevention, planner JSON recovery, prompt injection defenses, UI automation, thread safety, and speech fallback.
