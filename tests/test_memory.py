@@ -44,3 +44,18 @@ def test_memory_corrections(tmp_path):
     mem.set_correction("open no pad", "open notepad")
     assert mem.get_correction("open no pad") == "open notepad"
     assert mem.get_correction("OPEN NO PAD") == "open notepad"
+
+
+def test_memory_persists_facts_and_macros(tmp_path):
+    mem_file = tmp_path / "memory.json"
+    mem = Memory(filepath=mem_file)
+    mem.data["facts"]["dog"] = "Bruno"
+    mem.data["macros"]["morning"] = [{"tool": "get_datetime", "args": {"query_type": "date"}}]
+    mem.save()
+
+    # Reload into a brand new Memory instance
+    reloaded = Memory(filepath=mem_file)
+    assert reloaded.data["facts"]["dog"] == "Bruno"
+    assert reloaded.data["macros"]["morning"] == [{"tool": "get_datetime", "args": {"query_type": "date"}}]
+    # No leftover temp file after atomic replace
+    assert not mem_file.with_name(f".{mem_file.name}.tmp").exists()

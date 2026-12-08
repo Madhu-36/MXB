@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,8 @@ class Memory:
             "favourite_folders": {},
             "app_aliases": {},
             "app_whitelist": [],
+            "facts": {},
+            "macros": {},
         }
         self.load()
 
@@ -44,6 +47,8 @@ class Memory:
                             self.data["favourite_folders"] = loaded.get("favourite_folders", {})
                             self.data["app_aliases"] = loaded.get("app_aliases", {})
                             self.data["app_whitelist"] = loaded.get("app_whitelist", [])
+                            self.data["facts"] = loaded.get("facts", {})
+                            self.data["macros"] = loaded.get("macros", {})
 
                             # Keep runtime config in sync with persisted values
                             config.USER_NAME = self.data["user_name"]
@@ -54,11 +59,15 @@ class Memory:
             return self.data
 
     def save(self) -> None:
-        """Persist current memory state to disk."""
+        """Persist current memory state atomically to disk."""
         with self._lock:
             self.filepath.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.filepath, "w", encoding="utf-8") as f:
+            tmp_path = self.filepath.with_name(f".{self.filepath.name}.tmp")
+            with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(self.data, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, self.filepath)
             log_action("memory_saved", {"path": str(self.filepath)})
 
     # App Whitelist (Dynamic) -----------------------------------------------
