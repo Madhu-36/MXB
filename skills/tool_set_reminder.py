@@ -25,7 +25,19 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
 )
 def set_reminder(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
     msg = args.get("message", "").strip()
-    minutes = float(args.get("minutes", 5))
+    if not msg:
+        return ToolResult(success=False, error="Reminder message cannot be empty.")
+
+    try:
+        minutes = float(args.get("minutes", 5))
+    except (ValueError, TypeError):
+        return ToolResult(success=False, error="Reminder minutes must be numeric.")
+
+    if minutes <= 0:
+        return ToolResult(success=False, error="Reminder delay must be greater than zero minutes.")
+    if minutes > 1440:
+        return ToolResult(success=False, error="Reminder delay exceeds maximum limit of 24 hours (1440 minutes).")
+
     total_seconds = int(minutes * 60)
 
     if context.dry_run:

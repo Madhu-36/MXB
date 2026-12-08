@@ -25,12 +25,24 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
     risk_tier=RiskTier.SAFE,
 )
 def set_timer(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    duration = int(args.get("duration", 1))
+    try:
+        duration = int(args.get("duration", 1))
+    except (ValueError, TypeError):
+        return ToolResult(success=False, error="Timer duration must be a whole number.")
+
     unit = args.get("unit", "minute").lower()
     label = args.get("label", "").strip()
 
     multipliers = {"second": 1, "minute": 60, "hour": 3600}
-    total_seconds = duration * multipliers.get(unit, 60)
+    if unit not in multipliers:
+        return ToolResult(success=False, error=f"Invalid timer unit: '{unit}'")
+
+    if duration <= 0:
+        return ToolResult(success=False, error="Timer duration must be greater than zero.")
+
+    total_seconds = duration * multipliers[unit]
+    if total_seconds > 86400:
+        return ToolResult(success=False, error="Timer duration exceeds maximum limit of 24 hours.")
 
     if context.dry_run:
         return ToolResult(success=True, message=f"[Dry-Run] Would set timer for {duration} {unit}(s)")

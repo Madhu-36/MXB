@@ -12,6 +12,12 @@ WEEKDAYS: dict[str, int] = {
     "friday": 4, "saturday": 5, "sunday": 6,
 }
 
+WEEKDAY_ABBREVS: dict[str, str] = {
+    "mon": "monday", "tue": "tuesday", "tues": "tuesday",
+    "wed": "wednesday", "thu": "thursday", "thur": "thursday", "thurs": "thursday",
+    "fri": "friday", "sat": "saturday", "sun": "sunday",
+}
+
 
 @register_tool(
     name="get_datetime",
@@ -52,7 +58,16 @@ def get_datetime(args: dict[str, Any], context: ToolExecutionContext) -> ToolRes
 
     if query_type == "relative":
         target_name = (args.get("relative_day") or "friday").strip().lower()
-        target_idx = WEEKDAYS.get(target_name, 4)
+        if target_name.startswith("next "):
+            target_name = target_name[5:].strip()
+        target_name = WEEKDAY_ABBREVS.get(target_name, target_name)
+        if target_name not in WEEKDAYS:
+            return ToolResult(
+                success=False,
+                error=f"Unrecognized weekday: '{target_name}'",
+                message=f"Sorry, I don't recognize '{target_name}' as a day of the week.",
+            )
+        target_idx = WEEKDAYS[target_name]
         today_idx = now.weekday()
         days_ahead = (target_idx - today_idx) % 7
         if days_ahead <= 0:

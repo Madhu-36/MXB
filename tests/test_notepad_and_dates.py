@@ -171,3 +171,41 @@ def test_save_notepad_fails_closed_when_exists_without_confirm(tmp_path):
     assert ok is False
     assert "confirmation" in msg.lower()
     assert target.read_text(encoding="utf-8") == "important data"
+
+
+def test_get_datetime_abbreviations_and_invalid_weekdays(tmp_path):
+    """Verify get_datetime supports weekday abbreviations and rejects unrecognized weekdays."""
+    from skills.base import ToolExecutionContext
+    from skills.tool_get_datetime import get_datetime
+
+    ctx = ToolExecutionContext(memory=Memory(filepath=tmp_path / "mem.json"))
+
+    res_abbr = get_datetime({"query_type": "relative", "relative_day": "fri"}, ctx)
+    assert res_abbr.success is True
+    assert "Next Friday is" in res_abbr.message
+
+    res_prefixed = get_datetime({"query_type": "relative", "relative_day": "next mon"}, ctx)
+    assert res_prefixed.success is True
+    assert "Next Monday is" in res_prefixed.message
+
+    res_bad = get_datetime({"query_type": "relative", "relative_day": "funday"}, ctx)
+    assert res_bad.success is False
+    assert "unrecognized" in res_bad.error.lower()
+
+
+def test_timer_and_reminder_guard_zero_negative_and_excessive_durations(tmp_path):
+    """Verify set_timer and set_reminder reject zero, negative, and >24h bounds."""
+    from skills.base import ToolExecutionContext
+    from skills.tool_set_timer import set_timer
+    from skills.tool_set_reminder import set_reminder
+
+    ctx = ToolExecutionContext(memory=Memory(filepath=tmp_path / "mem.json"))
+
+    assert set_timer({"duration": 0, "unit": "minute"}, ctx).success is False
+    assert set_timer({"duration": -5, "unit": "second"}, ctx).success is False
+    assert set_timer({"duration": 25, "unit": "hour"}, ctx).success is False
+
+    assert set_reminder({"message": "Ping", "minutes": 0}, ctx).success is False
+    assert set_reminder({"message": "Ping", "minutes": -1}, ctx).success is False
+    assert set_reminder({"message": "Ping", "minutes": 1500}, ctx).success is False
+    assert set_reminder({"message": "", "minutes": 5}, ctx).success is False

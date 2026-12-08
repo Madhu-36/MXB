@@ -32,6 +32,18 @@ def set_timer(match: re.Match[str], context: SkillContext) -> SkillResult:
         "hr": 3600,
     }
     seconds = amount * multipliers.get(unit, 1)
+    if amount <= 0:
+        return SkillResult(
+            reply="Timer duration must be greater than zero.",
+            success=False,
+            tier=PermissionTier.SAFE_ACTION,
+        )
+    if seconds > 86400:
+        return SkillResult(
+            reply="Timer duration cannot exceed 24 hours.",
+            success=False,
+            tier=PermissionTier.SAFE_ACTION,
+        )
 
     def _countdown_worker() -> None:
         time.sleep(seconds)
