@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import queue
+import threading
 from typing import Any, Callable
 
 from hud.state import (
@@ -23,16 +25,23 @@ class HUDController:
     def __init__(self, on_event_queued: Callable[[], None] | None = None) -> None:
         self.event_queue: queue.Queue[HUDEvent] = queue.Queue()
         self.snapshot = HUDStateSnapshot()
+        self._lock = threading.Lock()
         self._on_event_queued = on_event_queued
+
+    def get_snapshot(self) -> HUDStateSnapshot:
+        """Return a thread-safe shallow copy of the current HUD snapshot."""
+        with self._lock:
+            return copy.deepcopy(self.snapshot)
 
     def _post(self, event_type: HUDEventType, **kwargs: Any) -> None:
         """Internal helper to update the local snapshot and post to event queue."""
         event = HUDEvent(event_type=event_type, data=kwargs)
 
-        # Synchronously apply to snapshot so state is always readable by tests / workers
-        self._apply_to_snapshot(event)
+        # Atomically update snapshot and enqueue event so order cannot diverge under races
+        with self._lock:
+            self._apply_to_snapshot(event)
+            self.event_queue.put(event)
 
-        self.event_queue.put(event)
         if self._on_event_queued:
             try:
                 self._on_event_queued()

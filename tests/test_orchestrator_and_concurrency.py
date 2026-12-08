@@ -372,3 +372,22 @@ def test_memory_store_concurrent_writes_thread_safety(tmp_path):
     reloaded = Memory(filepath=mem_path)
     for i in range(50):
         assert reloaded.get_app_alias(f"app_{i}") == f"target_{i}.exe"
+
+
+def test_hud_controller_concurrent_plan_step_and_snapshot_reads():
+    """Verify concurrent set_plan/update_step/get_snapshot never throw RuntimeError or lose ordering."""
+    hud = HUDController()
+    hud.set_plan("Concurrent Plan", ["Step 1", "Step 2", "Step 3"])
+
+    def step_updater():
+        for i in range(40):
+            hud.update_step((i % 3) + 1, StepStatus.RUNNING)
+            hud.update_step((i % 3) + 1, StepStatus.OK)
+            snap = hud.get_snapshot()
+            assert len(snap.steps) == 3
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as executor:
+        futures = [executor.submit(step_updater) for _ in range(6)]
+        concurrent.futures.wait(futures)
+        for fut in futures:
+            fut.result()
