@@ -31,10 +31,12 @@ class Speaker:
 
     def say(self, text: str) -> None:
         """Enqueue text for speech playback, formatting phonetic abbreviations."""
+        import config
+        if getattr(config, "SILENT_MODE", False):
+            return
         clean = text.strip()
         if not clean:
             return
-        import config
         spoken = config.format_for_speech(clean)
         with self._lock:
             self._queue.append(spoken)

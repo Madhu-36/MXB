@@ -59,7 +59,7 @@ class Brain:
         text = raw_input.strip()
         if not text:
             reply = "I didn't catch that."
-            if self.speaker and hasattr(self.speaker, "say"):
+            if self.speaker and hasattr(self.speaker, "say") and not config.SILENT_MODE:
                 self.speaker.say(reply)
             return SkillResult(reply=reply, success=False, tier=PermissionTier.READ_ONLY)
 
@@ -91,7 +91,7 @@ class Brain:
             if not self._llm_fallback_announced:
                 notice = "LLM planner unavailable, using fast router."
                 print(f"[Notice] {notice}")
-                if self.speaker and hasattr(self.speaker, "say"):
+                if self.speaker and hasattr(self.speaker, "say") and not config.SILENT_MODE:
                     self.speaker.say(notice)
                 self._llm_fallback_announced = True
 
@@ -108,7 +108,7 @@ class Brain:
                 from hud.state import HUDState
                 self.hud.set_reply(legacy_result.reply)
                 self.hud.set_state(HUDState.SPEAKING)
-            if self.speaker and hasattr(self.speaker, "say"):
+            if self.speaker and hasattr(self.speaker, "say") and not config.SILENT_MODE:
                 self.speaker.say(config.format_for_speech(legacy_result.reply))
             return legacy_result
 
@@ -130,7 +130,7 @@ class Brain:
                 from hud.state import HUDState
                 self.hud.set_reply("I cannot perform that request safely.")
                 self.hud.set_state(HUDState.SPEAKING)
-            if self.speaker and hasattr(self.speaker, "say"):
+            if self.speaker and hasattr(self.speaker, "say") and not config.SILENT_MODE:
                 self.speaker.say(config.format_for_speech("I cannot perform that request safely."))
             return SkillResult(reply=reject_msg, success=False, tier=PermissionTier.ASK_FIRST)
 

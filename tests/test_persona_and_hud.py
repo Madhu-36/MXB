@@ -553,3 +553,19 @@ def test_hud_clearing(headless_hud):
     assert headless_hud.snapshot.reply == ""
     assert headless_hud.snapshot.detail == ""
     assert len(headless_hud.snapshot.steps) == 0
+
+
+def test_runtime_silent_mode_blocks_tts_calls(memory, headless_hud, monkeypatch):
+    """Verify setting SILENT_MODE dynamically mutes Brain, ToolExecutionContext, and Speaker."""
+    monkeypatch.setattr(config, "SILENT_MODE", True)
+    speaker = MagicMock()
+    brain = Brain(memory=memory, speaker=speaker, hud=headless_hud)
+    brain._llm_fallback_announced = True
+
+    res = brain.process("help")
+    assert res.success is True
+    speaker.say.assert_not_called()
+
+    ctx = ToolExecutionContext(memory=memory, speaker=speaker)
+    ctx.say("Hello, M.")
+    speaker.say.assert_not_called()

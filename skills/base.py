@@ -49,8 +49,10 @@ class ToolExecutionContext:
 
     def say(self, text: str) -> None:
         """Helper to speak through the speaker if available, formatted phonetically."""
+        import config
+        if getattr(config, "SILENT_MODE", False):
+            return
         if self.speaker and hasattr(self.speaker, "say"):
-            import config
             spoken = config.format_for_speech(text)
             self.speaker.say(spoken)
 
@@ -129,8 +131,11 @@ class SkillContext:
     confirm_callback: Callable[[str], bool] | None = None
 
     def say(self, text: str) -> None:
+        import config
+        if getattr(config, "SILENT_MODE", False):
+            return
         if self.speaker and hasattr(self.speaker, "say"):
-            self.speaker.say(text)
+            self.speaker.say(config.format_for_speech(text))
 
 
 @dataclass
