@@ -11,6 +11,7 @@ import datetime
 import io
 import sys
 import tempfile
+import threading
 import traceback
 import wave
 from pathlib import Path
@@ -22,9 +23,19 @@ import config
 from safety.logger import log_action
 
 # Track whether we've already displayed the offline engine failure notice
+_STT_LOCK = threading.Lock()
 _OFFLINE_FAILURE_SHOWN: bool = False
 _WHISPER_AVAILABLE: bool | None = None
 _WHISPER_MODEL: Any = None
+
+
+def reset_stt_state() -> None:
+    """Reset cached offline whisper availability and notice flags."""
+    global _OFFLINE_FAILURE_SHOWN, _WHISPER_AVAILABLE, _WHISPER_MODEL
+    with _STT_LOCK:
+        _OFFLINE_FAILURE_SHOWN = False
+        _WHISPER_AVAILABLE = None
+        _WHISPER_MODEL = None
 
 
 def level(audio: np.ndarray) -> float:
@@ -39,7 +50,7 @@ def level(audio: np.ndarray) -> float:
     if audio is None or len(audio) == 0:
         return 0.0
 
-    samples = np.asarray(audio, dtype=np.float32)
+    samples = np.nan_to_num(np.asarray(audio, dtype=np.float32), nan=0.0, posinf=1.0, neginf=-1.0)
     # If integer samples were passed, scale to [-1.0, 1.0]
     if np.max(np.abs(samples)) > 1.5:
         samples = samples / 32768.0
@@ -64,7 +75,7 @@ def prepare(audio: np.ndarray, target_peak: float = 0.90) -> np.ndarray:
     if audio is None or len(audio) == 0:
         return np.zeros(0, dtype=np.float32)
 
-    data = np.asarray(audio, dtype=np.float32).squeeze()
+    data = np.nan_to_num(np.asarray(audio, dtype=np.float32), nan=0.0, posinf=1.0, neginf=-1.0).squeeze()
     if data.ndim > 1:
         data = np.mean(data, axis=1)
 
@@ -187,19 +198,31 @@ def transcribe(audio: np.ndarray, engine: str = "auto") -> str:
     engine_used = ""
 
     # Strategy 1: Offline faster-whisper
-    if engine in ("auto", "offline") and _WHISPER_AVAILABLE is not False:
+    with _STT_LOCK:
+        should_try_offline = engine in ("auto", "offline") and _WHISPER_AVAILABLE is not False
+
+    if should_try_offline:
         try:
             text = _transcribe_offline_whisper(conditioned)
             engine_used = "faster-whisper"
         except Exception as exc:
-            _WHISPER_AVAILABLE = False
             tb_formatted = traceback.format_exc()
             _log_stt_error_to_file(tb_formatted)
 
-            if not _OFFLINE_FAILURE_SHOWN:
-                # Print exactly ONE short line once per session as requested
-                print("[STT Notice] Offline Whisper unavailable (WinError 4551); using Google fallback. See data/stt_errors.log", flush=True)
-                _OFFLINE_FAILURE_SHOWN = True
+            err_str = str(exc)
+            reason = "WinError 4551" if ("4551" in err_str or "Application Control" in err_str) else (err_str or type(exc).__name__)
+            with _STT_LOCK:
+                _WHISPER_AVAILABLE = False
+                show_notice = not _OFFLINE_FAILURE_SHOWN
+                if show_notice:
+                    _OFFLINE_FAILURE_SHOWN = True
+
+            if show_notice:
+                # Print exactly ONE short line once per session
+                print(
+                    f"[STT Notice] Offline Whisper unavailable ({reason}); using Google fallback. See data/stt_errors.log",
+                    flush=True,
+                )
 
             log_action("stt_offline_failed", {"error": str(exc)})
 

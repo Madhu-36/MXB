@@ -52,3 +52,23 @@ def test_transcribe_google_fallback(monkeypatch):
 
     text = stt.transcribe(samples, engine="auto")
     assert text == "open notepad"
+
+
+def test_stt_prints_notice_once_with_accurate_reason_and_sanitizes_nan(monkeypatch, capsys):
+    stt.reset_stt_state()
+    nan_audio = np.array([np.nan, 0.2, -0.2, np.inf], dtype=np.float32)
+    assert np.isfinite(stt.level(nan_audio))
+    assert np.all(np.isfinite(stt.prepare(nan_audio)))
+
+    samples = np.random.uniform(-0.5, 0.5, 16000).astype(np.float32)
+    monkeypatch.setattr(stt, "_transcribe_offline_whisper", lambda a: (_ for _ in ()).throw(ModuleNotFoundError("No module named 'requests'")))
+    monkeypatch.setattr(stt, "_transcribe_google_speech", lambda a: "what time is it")
+
+    assert stt.transcribe(samples, engine="auto") == "what time is it"
+    assert stt.transcribe(samples, engine="auto") == "what time is it"
+
+    out = capsys.readouterr().out
+    assert out.count("[STT Notice]") == 1
+    assert "No module named 'requests'" in out
+    assert "WinError 4551" not in out
+    stt.reset_stt_state()
