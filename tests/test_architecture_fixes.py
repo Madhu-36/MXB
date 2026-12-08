@@ -22,7 +22,7 @@ from core.brain import Brain
 from core.executor import execute_plan
 from core.planner import get_planner_system_prompt, invalidate_planner_prompt_cache
 from core.validator import PlanValidationResult, validate_plan
-from main import make_confirm_handler
+from main import make_confirm_handler, parse_confirmation_response
 from memory.store import Memory
 from skills.base import RiskTier, ToolExecutionContext, ToolResult
 from skills.tool_open_app import open_app
@@ -249,3 +249,22 @@ def test_cmd_and_powershell_escalate_to_ask():
     # cmd is no longer in APP_WHITELIST, so it escalates to ASK!
     assert val.overall_risk == RiskTier.ASK
     assert "unlisted app 'cmd'" in val.ask_summary
+
+
+@pytest.mark.parametrize("utterance,expected", [
+    ("yes", True),
+    ("yes please proceed", True),
+    ("okay go ahead", True),
+    ("sure add it", True),
+    ("no, don't do it", False),
+    ("don't proceed", False),
+    ("no cancel that", False),
+    ("not now", False),
+    ("open notepad", False),
+    ("he spoke slowly", False),
+    ("ensure backup", False),
+    ("", False),
+])
+def test_parse_confirmation_response_word_boundaries_and_negative_first(utterance, expected):
+    """Ensure negative-first word-boundary matching never falsely approves ambiguous/negative phrases."""
+    assert parse_confirmation_response(utterance) is expected

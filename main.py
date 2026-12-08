@@ -374,9 +374,33 @@ AFFIRMATIVE_TERMS = {
 }
 
 NEGATIVE_TERMS = {
-    "no", "nope", "cancel", "dont", "don't", "stop",
-    "never mind", "nevermind", "abort", "negative", "deny", "reject",
+    "no", "nope", "not", "cancel", "dont", "don't", "do not",
+    "stop", "never mind", "nevermind", "abort", "negative",
+    "deny", "reject", "decline", "don't do it",
 }
+
+
+def parse_confirmation_response(text: str) -> bool:
+    """Parse spoken or text confirmation using negative-first word-boundary matching.
+
+    Returns True only when an affirmative word/phrase is matched on word boundaries
+    and NO negative word/phrase is present. Fails closed (False) on ambiguity.
+    """
+    if not text or not text.strip():
+        return False
+
+    normalized = re.sub(r"\s+", " ", text.strip().lower())
+
+    # Check negative phrases/words FIRST on word boundaries to fail closed safely
+    for term in NEGATIVE_TERMS:
+        if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", normalized):
+            return False
+
+    for term in AFFIRMATIVE_TERMS:
+        if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", normalized):
+            return True
+
+    return False
 
 
 def cli_confirm(prompt: str) -> bool:
@@ -482,11 +506,7 @@ def make_confirm_handler(
                     print(f'Voice confirmation captured: "{recognized}"', flush=True)
 
                     if recognized:
-                        words = set(re.findall(r"\w+", recognized))
-                        if any(w in words or term in recognized for w in AFFIRMATIVE_TERMS for term in [w]):
-                            return True
-                        if any(w in words or term in recognized for w in NEGATIVE_TERMS for term in [w]):
-                            return False
+                        return parse_confirmation_response(recognized)
 
             finally:
                 if own_stream and stream:
