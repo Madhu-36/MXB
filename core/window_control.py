@@ -125,9 +125,10 @@ def ensure_app_foreground(
         if clean_name in get_foreground_window_title().lower():
             return True
 
-    # 3. Launch application if not open
+    # 3. Launch application safely without shell
     try:
-        subprocess.Popen(executable, shell=True)
+        from safety.app_finder import launch_executable
+        launch_executable(executable)
     except Exception as exc:
         log_action("launch_app_error", {"app": executable, "error": str(exc)})
         return False

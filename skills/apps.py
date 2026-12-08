@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 
-from safety.app_finder import find_app_path
+from safety.app_finder import find_app_path, launch_executable
 from safety.logger import log_action
 from safety.permissions import PermissionTier, check_app_allowed
 from skills.base import SkillContext, SkillResult, register_skill
@@ -64,7 +64,7 @@ def open_app(match: re.Match[str], context: SkillContext) -> SkillResult:
     executable_path = find_app_path(app_query) or resolved_exe
 
     try:
-        subprocess.Popen(executable_path, shell=True)
+        launch_executable(executable_path)
         log_action("open_app", {"app": app_query, "path": executable_path})
         return SkillResult(
             reply=f"Opened {app_query}.",

@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import winreg
 from pathlib import Path
+
+_SHELL_METACHARS = set("&|;><`$\r\n")
 
 # Common app name synonyms and executables
 COMMON_APP_MAP: dict[str, str] = {
@@ -127,3 +130,16 @@ def find_app_path(app_name: str) -> str | None:
         return COMMON_APP_MAP[clean]
 
     return None
+
+
+def launch_executable(exe_path: str) -> subprocess.Popen[bytes]:
+    """Launch an application executable safely without invoking a shell interpreter."""
+    target = str(exe_path).strip().strip('"')
+    if not target:
+        raise ValueError("Executable path cannot be empty.")
+
+    if any(ch in _SHELL_METACHARS for ch in target) and not Path(target).exists():
+        raise ValueError(f"Rejected unsafe executable specification: '{target}'")
+
+    resolved = shutil.which(target) or target
+    return subprocess.Popen([resolved], shell=False)

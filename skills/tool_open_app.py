@@ -7,7 +7,7 @@ import time
 from typing import Any
 
 from core.window_control import find_windows_matching
-from safety.app_finder import find_app_path
+from safety.app_finder import find_app_path, launch_executable
 from safety.logger import log_action
 from safety.permissions import check_app_allowed
 from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_tool
@@ -72,7 +72,7 @@ def open_app(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
         return ToolResult(success=True, output=exe_path, message=f"[Dry-Run] Would launch {app_name} ({exe_path})")
 
     try:
-        proc = subprocess.Popen(exe_path, shell=True)
+        proc = launch_executable(exe_path)
         log_action("open_app", {"app": app_name, "path": exe_path, "pid": proc.pid})
         return ToolResult(success=True, output=exe_path, message=f"Opened {app_name}")
     except Exception as exc:

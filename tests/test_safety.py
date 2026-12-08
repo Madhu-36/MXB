@@ -79,3 +79,24 @@ def test_legacy_write_note_rejects_traversal_and_reserved_names(tmp_path, monkey
     res_con = write_note(m_res, ctx)
     assert res_con.success is False
     assert "reserved" in res_con.reply.lower()
+
+
+def test_launch_executable_rejects_shell_injection_and_uses_no_shell():
+    """Verify launch_executable rejects shell metacharacters and disables shell=True."""
+    from unittest.mock import patch, MagicMock
+    import pytest
+    from safety.app_finder import launch_executable
+
+    with pytest.raises(ValueError, match="unsafe executable"):
+        launch_executable("notepad.exe & calc.exe")
+
+    with pytest.raises(ValueError, match="cannot be empty"):
+        launch_executable("   ")
+
+    mock_proc = MagicMock()
+    with patch("subprocess.Popen", return_value=mock_proc) as mock_popen, \
+         patch("shutil.which", return_value=r"C:\Program Files\App\app.exe"):
+        launch_executable(r"C:\Program Files\App\app.exe")
+        args, kwargs = mock_popen.call_args
+        assert args[0] == [r"C:\Program Files\App\app.exe"]
+        assert kwargs.get("shell") is False
