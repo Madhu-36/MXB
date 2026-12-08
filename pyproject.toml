@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mxb"
+version = "4.5.0"
+description = "Machine eXecutive Brain (MXB) — Voice-driven Windows desktop companion with deterministic AI plan validation"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0.0",
+    "faster-whisper==1.1.0",
+    "pyttsx3==2.98",
+    "keyboard==0.13.5",
+    "sounddevice==0.5.1",
+    "SpeechRecognition==3.17.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: marks tests requiring desktop GUI or external devices",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py314"
+exclude = [".venv", ".pytest_cache", "__pycache__"]
