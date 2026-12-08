@@ -259,3 +259,40 @@ def test_context_builder_includes_all_available_tools_schema(memory):
     assert "type_text" in tool_names
     assert "clipboard_set" in tool_names
     assert "clipboard_get" in tool_names
+
+
+def test_parse_planner_json_ignores_trailing_prose_with_braces_and_bom():
+    """Ensure raw_decode handles trailing braces in prose and UTF-8 BOM prefixes cleanly."""
+    raw = '\ufeffHere is plan: {"understood": "Open app", "steps": []} Note: {ignore me}'
+    parsed = parse_planner_json(raw)
+    assert parsed is not None
+    assert parsed["understood"] == "Open app"
+
+
+def test_openai_compatible_endpoint_normalization_and_empty_auth_omission(monkeypatch):
+    """Ensure OpenAI URL doesn't duplicate /chat/completions and omits empty Bearer headers."""
+    monkeypatch.setattr(config, "get_api_key", lambda: "")
+    client = LLMClient(
+        provider="openai_compatible",
+        model="local-model",
+        base_url="http://localhost:8080/v1/chat/completions",
+    )
+
+    fake_resp = MagicMock()
+    fake_resp.__enter__ = MagicMock(return_value=fake_resp)
+    fake_resp.__exit__ = MagicMock(return_value=False)
+    fake_resp.read.return_value = b'{"choices": [{"message": {"content": "{\\"understood\\": \\"ok\\", \\"steps\\": []}"}}]}'
+
+    captured_req = []
+
+    def mock_urlopen(req, timeout=None):
+        captured_req.append(req)
+        return fake_resp
+
+    with patch("urllib.request.urlopen", side_effect=mock_urlopen):
+        out = client.call("sys", "usr")
+
+    assert "understood" in out
+    assert captured_req[0].full_url == "http://localhost:8080/v1/chat/completions"
+    assert "Authorization" not in captured_req[0].headers
+    assert "authorization" not in {k.lower() for k in captured_req[0].headers}

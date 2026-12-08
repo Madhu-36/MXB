@@ -68,24 +68,24 @@ def parse_planner_json(raw_text: str) -> dict[str, Any] | None:
     if not raw_text:
         return None
 
-    cleaned = raw_text.strip()
+    cleaned = raw_text.lstrip("\ufeff").strip()
 
-    # Strip markdown code blocks (e.g. ```json ... ```)
+    # Fast path: valid top-level JSON object directly
+    try:
+        direct = json.loads(cleaned)
+        if isinstance(direct, dict):
+            return direct
+    except json.JSONDecodeError:
+        pass
+
+    # Strip markdown code blocks (case-insensitive ```json / ```)
     if "```" in cleaned:
-        match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
+        match = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, re.IGNORECASE | re.DOTALL)
         if match:
             cleaned = match.group(1).strip()
         else:
-            # Strip backticks
-            cleaned = re.sub(r"^```[a-z]*\s*", "", cleaned)
+            cleaned = re.sub(r"^```[a-zA-Z]*\s*", "", cleaned)
             cleaned = re.sub(r"\s*```$", "", cleaned).strip()
-
-    # Find outermost curly braces if extra prose surrounds JSON
-    if not (cleaned.startswith("{") and cleaned.endswith("}")):
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start != -1 and end != -1 and end > start:
-            cleaned = cleaned[start : end + 1]
 
     try:
         data = json.loads(cleaned)
@@ -93,6 +93,18 @@ def parse_planner_json(raw_text: str) -> dict[str, Any] | None:
             return data
     except json.JSONDecodeError:
         pass
+
+    # Robust fallback: use JSONDecoder.raw_decode starting at any '{' to ignore surrounding/trailing braces
+    decoder = json.JSONDecoder()
+    idx = cleaned.find("{")
+    while idx != -1:
+        try:
+            obj, _ = decoder.raw_decode(cleaned[idx:])
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            pass
+        idx = cleaned.find("{", idx + 1)
     return None
 
 
@@ -141,7 +153,16 @@ class LLMClient:
         if not api_key:
             raise ValueError("MXB_API_KEY environment variable is not set for Anthropic provider.")
 
-        url = "https://api.anthropic.com/v1/messages"
+        base = (self.base_url or "https://api.anthropic.com/v1/messages").rstrip("/")
+        if base.endswith("/messages"):
+            url = base
+        elif base.endswith("/v1"):
+            url = f"{base}/messages"
+        elif "localhost" in base or "anthropic" in base:
+            url = f"{base}/v1/messages"
+        else:
+            url = "https://api.anthropic.com/v1/messages"
+
         headers = {
             "x-api-key": api_key,
             "anthropic-version": "2023-06-01",
@@ -192,11 +213,13 @@ class LLMClient:
     def _call_openai(self, system_prompt: str, user_content: str) -> str:
         """Call OpenAI-compatible completions endpoint."""
         api_key = config.get_api_key()
-        url = f"{self.base_url.rstrip('/')}/chat/completions"
+        base = self.base_url.rstrip("/")
+        url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
         headers = {
             "content-type": "application/json",
-            "authorization": f"Bearer {api_key}" if api_key else "",
         }
+        if api_key:
+            headers["authorization"] = f"Bearer {api_key}"
         payload = {
             "model": self.model,
             "messages": [
