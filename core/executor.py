@@ -27,6 +27,7 @@ class PlanExecutionResult:
     failed_step_index: int | None = None
     error_message: str | None = None
     detail: str | None = None
+    already_printed: bool = False
 
 
 def _log_action_record(record: dict[str, Any]) -> None:
@@ -80,11 +81,11 @@ def execute_plan(
     # If clarifying question, simply speak it and return
     clarify = plan.get("clarify")
     if clarify:
-        print(f"MXB> {clarify}")
+        print(f"MXB> {clarify}", flush=True)
         if context.hud and hasattr(context.hud, "set_reply"):
             context.hud.set_reply(clarify)
         context.say(clarify)
-        return PlanExecutionResult(success=True, reply=clarify)
+        return PlanExecutionResult(success=True, reply=clarify, already_printed=True)
 
     # Risk gate: If ASK tier, ask for spoken or CLI confirmation
     if validation_result.overall_risk == RiskTier.ASK:
@@ -100,7 +101,7 @@ def execute_plan(
 
         if not approved:
             cancel_reply = "Action cancelled."
-            print(f"MXB> {cancel_reply}")
+            print(f"MXB> {cancel_reply}", flush=True)
             if context.hud and hasattr(context.hud, "set_reply"):
                 context.hud.set_reply(cancel_reply)
             context.say(cancel_reply)
@@ -109,7 +110,12 @@ def execute_plan(
                 "status": "cancelled_by_user",
                 "risk": validation_result.overall_risk.value,
             })
-            return PlanExecutionResult(success=False, reply=cancel_reply, error_message="User denied confirmation")
+            return PlanExecutionResult(
+                success=False,
+                reply=cancel_reply,
+                error_message="User denied confirmation",
+                already_printed=True,
+            )
         else:
             context.plan_confirmed = True
 
@@ -253,7 +259,7 @@ def execute_plan(
     if not final_reply:
         final_reply = "Done."
 
-    print(f"\nMXB> {final_reply}\n")
+    print(f"\nMXB> {final_reply}\n", flush=True)
     if context.hud and hasattr(context.hud, "set_reply"):
         context.hud.set_reply(final_reply)
     context.say(final_reply)
@@ -270,4 +276,5 @@ def execute_plan(
         reply=final_reply,
         step_results=step_results,
         detail=overall_detail,
+        already_printed=True,
     )

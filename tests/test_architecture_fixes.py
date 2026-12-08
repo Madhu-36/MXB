@@ -268,3 +268,29 @@ def test_cmd_and_powershell_escalate_to_ask():
 def test_parse_confirmation_response_word_boundaries_and_negative_first(utterance, expected):
     """Ensure negative-first word-boundary matching never falsely approves ambiguous/negative phrases."""
     assert parse_confirmation_response(utterance) is expected
+
+
+def test_text_loop_no_duplicate_reply_output(tmp_path, capsys):
+    """Ensure text_loop prints planned replies once instead of duplicating executor output."""
+    from main import text_loop
+    from core.planner import Planner, LLMClient
+    import json
+
+    mem = Memory(filepath=tmp_path / "memory.json")
+    client = LLMClient(
+        provider="mock",
+        mock_handler=lambda s, u: json.dumps({
+            "understood": "Mock check",
+            "confidence": 1.0,
+            "steps": [],
+            "reply": "Single mock reply.",
+        }),
+    )
+    brain = Brain(memory=mem, planner=Planner(client=client))
+
+    inputs = iter(["hello", "quit"])
+    with patch("builtins.input", side_effect=lambda _: next(inputs)):
+        text_loop(brain)
+
+    captured = capsys.readouterr().out
+    assert captured.count("MXB> Single mock reply.") == 1

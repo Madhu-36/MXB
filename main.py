@@ -52,7 +52,6 @@ def text_loop(brain: Brain, hud: HUDController | None = None) -> None:
             user_input = input("You> ").strip()
         except (EOFError, KeyboardInterrupt):
             print("\nGoodbye!")
-            brain.process("quit")
             break
 
         if not user_input:
@@ -76,8 +75,8 @@ def text_loop(brain: Brain, hud: HUDController | None = None) -> None:
             result = brain.process(user_input)
 
             # Only print result if brain didn't already display it
-            if not result.reply.startswith("Plan rejected"):
-                print(f"{config.ASSISTANT_NAME}> {result.reply}")
+            if not result.data.get("already_printed") and not result.reply.startswith("Plan rejected"):
+                print(f"{config.ASSISTANT_NAME}> {result.reply}", flush=True)
         except Exception as exc:
             print(f"\n[Execution Error] {exc}")
             traceback.print_exc()
@@ -250,7 +249,8 @@ def voice_loop(
 
                     # Process utterance through Brain
                     result = brain.process(text)
-                    print(f"{config.ASSISTANT_NAME}> {result.reply}")
+                    if not result.data.get("already_printed") and not result.reply.startswith("Plan rejected"):
+                        print(f"{config.ASSISTANT_NAME}> {result.reply}", flush=True)
 
                     # After speaking, open follow-up conversation window!
                     session.start(config.CONVERSATION_WINDOW)
@@ -315,7 +315,8 @@ def voice_loop(
                     try:
                         text = transcribe(audio_data, engine=config.STT_ENGINE)
                         if not text:
-                            session.start(config.CONVERSATION_WINDOW)
+                            if hud:
+                                hud.set_state(HUDState.FOLLOW_UP)
                             continue
 
                         if hud:
@@ -335,7 +336,8 @@ def voice_loop(
 
                         # Execute follow-up command
                         result = brain.process(text)
-                        print(f"{config.ASSISTANT_NAME}> {result.reply}")
+                        if not result.data.get("already_printed") and not result.reply.startswith("Plan rejected"):
+                            print(f"{config.ASSISTANT_NAME}> {result.reply}", flush=True)
 
                         # Re-arm follow-up window for subsequent turns
                         session.start(config.CONVERSATION_WINDOW)

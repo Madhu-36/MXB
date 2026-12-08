@@ -180,6 +180,8 @@ class Brain:
         data_res: dict[str, Any] = {}
         if exec_result.detail:
             data_res["detail"] = exec_result.detail
+        if getattr(exec_result, "already_printed", False):
+            data_res["already_printed"] = True
 
         return SkillResult(
             reply=exec_result.reply,
