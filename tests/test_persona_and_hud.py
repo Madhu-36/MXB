@@ -569,3 +569,24 @@ def test_runtime_silent_mode_blocks_tts_calls(memory, headless_hud, monkeypatch)
     ctx = ToolExecutionContext(memory=memory, speaker=speaker)
     ctx.say("Hello, M.")
     speaker.say.assert_not_called()
+
+
+def test_hud_window_drag_clamping_and_silent_startup(monkeypatch):
+    """Verify HUD window drag clamping keeps window inside visible screen and syncs silent icon."""
+    import tkinter as tk
+    from hud.window import HUDWindow, clamp_window_position
+
+    assert clamp_window_position(-100, -50, 360, 440, 1920, 1080) == (0, 0)
+    assert clamp_window_position(2500, 1500, 360, 440, 1920, 1080) == (1560, 640)
+    assert clamp_window_position(400, 300, 360, 440, 1920, 1080) == (400, 300)
+
+    monkeypatch.setattr(config, "SILENT_MODE", True)
+    ctrl = HUDController()
+    root = tk.Tk()
+    try:
+        win = HUDWindow(root, ctrl)
+        assert win.btn_silent.cget("text") == "🔇"
+        assert ctrl.snapshot.silent_mode is True
+        win.close()
+    finally:
+        root.destroy()

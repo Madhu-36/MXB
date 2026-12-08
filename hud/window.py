@@ -31,6 +31,20 @@ COLOR_ERROR = "#FF5252"       # Coral red
 COLOR_SPEAKING = "#7C4DFF"    # Electric violet
 
 
+def clamp_window_position(
+    x: int,
+    y: int,
+    win_w: int,
+    win_h: int,
+    screen_w: int,
+    screen_h: int,
+) -> tuple[int, int]:
+    """Clamp dragged window coordinates within visible screen bounds."""
+    max_x = max(0, screen_w - win_w)
+    max_y = max(0, screen_h - win_h)
+    return max(0, min(x, max_x)), max(0, min(y, max_y))
+
+
 class HUDWindow:
     """Always-on-top, borderless, semi-transparent HUD window operated from the main thread."""
 
@@ -47,9 +61,12 @@ class HUDWindow:
         self.drag_x = 0
         self.drag_y = 0
 
-        # Animation state
+        # Animation state and timer handles
         self.anim_tick = 0
         self.orb_phase = 0.0
+        self._after_events_id: str | None = None
+        self._after_orb_id: str | None = None
+        self._closed = False
 
         # Setup window properties
         self._setup_window()
@@ -57,8 +74,8 @@ class HUDWindow:
         self._bind_events()
 
         # Start background event consumer and orb animation loops
-        self.root.after(30, self._process_events)
-        self.root.after(40, self._animate_orb)
+        self._after_events_id = self.root.after(30, self._process_events)
+        self._after_orb_id = self.root.after(40, self._animate_orb)
 
     def _setup_window(self) -> None:
         """Configure borderless, topmost, semi-transparent window positioning."""
@@ -139,9 +156,11 @@ class HUDWindow:
         self.btn_compact.pack(side=tk.RIGHT)
         self.btn_compact.bind("<Button-1>", lambda e: self.toggle_compact())
 
+        is_silent = self.controller.snapshot.silent_mode or config.SILENT_MODE
+        self.controller.snapshot.silent_mode = is_silent
         self.btn_silent = tk.Label(
             self.header,
-            text="🔊",
+            text="🔇" if is_silent else "🔊",
             font=("Segoe UI", 9),
             fg=COLOR_DIM,
             bg=COLOR_PANEL,
@@ -299,9 +318,30 @@ class HUDWindow:
     def _on_drag_motion(self, event: tk.Event) -> None:
         deltax = event.x - self.drag_x
         deltay = event.y - self.drag_y
-        new_x = self.root.winfo_x() + deltax
-        new_y = self.root.winfo_y() + deltay
+        raw_x = self.root.winfo_x() + deltax
+        raw_y = self.root.winfo_y() + deltay
+        cur_h = self.compact_height if self.is_compact else self.height
+        new_x, new_y = clamp_window_position(
+            raw_x,
+            raw_y,
+            self.width,
+            cur_h,
+            self.root.winfo_screenwidth(),
+            self.root.winfo_screenheight(),
+        )
         self.root.geometry(f"+{new_x}+{new_y}")
+
+    def close(self) -> None:
+        """Cancel scheduled UI callbacks cleanly on shutdown."""
+        self._closed = True
+        for job_id in (self._after_events_id, self._after_orb_id):
+            if job_id is not None:
+                try:
+                    self.root.after_cancel(job_id)
+                except Exception:
+                    pass
+        self._after_events_id = None
+        self._after_orb_id = None
 
     # -----------------------------------------------------------------------
     # Toggles & Visibility
@@ -446,7 +486,8 @@ class HUDWindow:
         )
 
         # Loop every 40 ms (25 FPS)
-        self.root.after(40, self._animate_orb)
+        if not self._closed:
+            self._after_orb_id = self.root.after(40, self._animate_orb)
 
     # -----------------------------------------------------------------------
     # Event Queue Processor
@@ -462,7 +503,8 @@ class HUDWindow:
                 break
 
         # Re-check in 30 ms
-        self.root.after(30, self._process_events)
+        if not self._closed:
+            self._after_events_id = self.root.after(30, self._process_events)
 
     def _handle_event(self, event: HUDEvent) -> None:
         t = event.event_type

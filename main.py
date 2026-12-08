@@ -544,8 +544,11 @@ def main() -> None:
   Machine eXecutive Brain (MXB)
 """)
 
+    if args.silent:
+        config.SILENT_MODE = True
+
     speaker: Speaker | None = None
-    if not args.silent and not config.SILENT_MODE:
+    if not config.SILENT_MODE:
         try:
             speaker = Speaker()
         except Exception as exc:
@@ -566,6 +569,9 @@ def main() -> None:
             use_gui_hud = False
     else:
         hud_ctrl = HeadlessHUD()
+
+    if config.SILENT_MODE:
+        hud_ctrl.toggle_silent(True)
 
     active_stream_holder: list[Any] = [None]
     confirm_handler = make_confirm_handler(
@@ -602,6 +608,7 @@ def main() -> None:
         def terminate_app():
             is_running[0] = False
             try:
+                hud_window.close()
                 root.destroy()
             except Exception:
                 pass
