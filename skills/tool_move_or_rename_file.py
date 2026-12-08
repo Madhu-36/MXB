@@ -11,11 +11,20 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
 
 
 def verify_move(args: dict[str, Any], result: ToolResult, context: ToolExecutionContext) -> bool:
+    if not result.success:
+        return False
     if context.dry_run:
         return True
+    custom = context.memory.data.get("favourite_folders")
     dest_str = args.get("destination_path", "")
-    valid, dest, _ = validate_and_resolve_path(dest_str, context.memory.data.get("favourite_folders"))
-    return bool(valid and dest and dest.exists())
+    src_str = args.get("source_path", "")
+    valid_dst, dest, _ = validate_and_resolve_path(dest_str, custom)
+    valid_src, src, _ = validate_and_resolve_path(src_str, custom) if src_str else (False, None, "")
+    if not (valid_dst and dest and dest.exists()):
+        return False
+    if valid_src and src and src != dest and src.exists():
+        return False
+    return True
 
 
 @register_tool(
@@ -47,6 +56,26 @@ def move_or_rename_file(args: dict[str, Any], context: ToolExecutionContext) -> 
 
     if not src_path.exists():
         return ToolResult(success=False, error=f"Source file not found: {src_path.name}")
+
+    if src_path == dst_path:
+        return ToolResult(success=False, error="Source and destination paths are identical.")
+
+    if dst_path.exists() and not getattr(context, "plan_confirmed", False):
+        if context.confirm_callback:
+            approved = context.confirm_callback(
+                f"Destination '{dst_path.name}' already exists in {dst_path.parent.name}. Overwrite it?"
+            )
+            if not approved:
+                return ToolResult(
+                    success=False,
+                    message=f"Cancelled. Did not overwrite {dst_path.name}.",
+                    error="Destination overwrite denied",
+                )
+        else:
+            return ToolResult(
+                success=False,
+                error=f"Destination '{dst_path.name}' already exists and requires overwrite confirmation.",
+            )
 
     if context.dry_run:
         return ToolResult(success=True, message=f"[Dry-Run] Would move {src_path.name} to {dst_path.name}")

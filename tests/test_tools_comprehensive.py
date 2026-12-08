@@ -306,6 +306,30 @@ def test_tool_move_or_rename_file_dry_run(context, tmp_path):
     assert verify_move({"destination_path": str(dst)}, res, context) is True
 
 
+def test_tool_move_or_rename_file_blocks_overwrite_without_confirm_and_self_move(context, tmp_path):
+    src = tmp_path / "src.txt"
+    dst = tmp_path / "existing_dst.txt"
+    src.write_text("source")
+    dst.write_text("important dest")
+
+    # Self move rejected
+    res_self = move_or_rename_file({"source_path": str(src), "destination_path": str(src)}, context)
+    assert res_self.success is False
+    assert "identical" in res_self.error.lower()
+
+    # Overwrite without confirm_callback fails closed
+    res_no_confirm = move_or_rename_file({"source_path": str(src), "destination_path": str(dst)}, context)
+    assert res_no_confirm.success is False
+    assert dst.read_text() == "important dest"
+
+    # Overwrite with denied confirm_callback keeps original files
+    context.confirm_callback = lambda p: False
+    res_denied = move_or_rename_file({"source_path": str(src), "destination_path": str(dst)}, context)
+    assert res_denied.success is False
+    assert src.exists()
+    assert dst.read_text() == "important dest"
+
+
 # ---------------------------------------------------------------------------
 # 3. Application & URL Tools
 # ---------------------------------------------------------------------------
