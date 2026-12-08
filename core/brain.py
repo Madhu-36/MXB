@@ -14,7 +14,10 @@ from memory.store import Memory
 from safety.logger import log_action
 from safety.permissions import PermissionTier
 from skills import load_all_skills
-from skills.base import SkillContext, SkillResult, ToolExecutionContext
+from skills.base import RiskTier, SkillContext, SkillResult, ToolExecutionContext
+
+MAX_CONVERSATION_TURNS = 24
+MAX_RECENT_ACTIONS = 30
 
 
 class Brain:
@@ -73,6 +76,8 @@ class Brain:
 
         if self.hud and hasattr(self.hud, "set_transcript"):
             from hud.state import HUDState
+            if hasattr(self.hud, "set_detail"):
+                self.hud.set_detail("")
             self.hud.set_transcript(text)
             self.hud.set_state(HUDState.THINKING)
 
@@ -102,8 +107,10 @@ class Brain:
             )
             legacy_result = self.legacy_router.route(text, legacy_context)
 
-            # Record turn
+            # Record bounded turn history
             self.conversation_history.append({"user": text, "assistant": legacy_result.reply})
+            if len(self.conversation_history) > MAX_CONVERSATION_TURNS:
+                self.conversation_history = self.conversation_history[-MAX_CONVERSATION_TURNS:]
             if self.hud and hasattr(self.hud, "set_reply"):
                 from hud.state import HUDState
                 self.hud.set_reply(legacy_result.reply)
@@ -154,8 +161,11 @@ class Brain:
 
         exec_result: PlanExecutionResult = execute_plan(val_result, tool_ctx)
 
-        # Step 6: Update conversation and action history
+        # Step 6: Update bounded conversation and per-step action history
         self.conversation_history.append({"user": text, "assistant": exec_result.reply})
+        if len(self.conversation_history) > MAX_CONVERSATION_TURNS:
+            self.conversation_history = self.conversation_history[-MAX_CONVERSATION_TURNS:]
+
         self.recent_actions.append({
             "request": text,
             "understood": plan.get("understood"),
@@ -163,12 +173,20 @@ class Brain:
             "steps_count": len(plan.get("steps", [])),
         })
 
-        for s in plan.get("steps", []):
+        for idx, s in enumerate(plan.get("steps", [])):
+            step_ok = (
+                exec_result.step_results[idx].get("success", False)
+                if idx < len(exec_result.step_results)
+                else False
+            )
             self.recent_actions.append({
                 "tool": s.get("tool"),
                 "args": s.get("args", {}),
-                "success": exec_result.success,
+                "success": step_ok,
             })
+
+        if len(self.recent_actions) > MAX_RECENT_ACTIONS:
+            self.recent_actions = self.recent_actions[-MAX_RECENT_ACTIONS:]
 
         if self.hud and hasattr(self.hud, "set_reply"):
             from hud.state import HUDState
@@ -183,9 +201,16 @@ class Brain:
         if getattr(exec_result, "already_printed", False):
             data_res["already_printed"] = True
 
+        if val_result.overall_risk in (RiskTier.ASK, RiskTier.BLOCKED):
+            result_tier = PermissionTier.ASK_FIRST
+        elif not plan.get("steps"):
+            result_tier = PermissionTier.READ_ONLY
+        else:
+            result_tier = PermissionTier.SAFE_ACTION
+
         return SkillResult(
             reply=exec_result.reply,
             success=exec_result.success,
-            tier=PermissionTier.SAFE_ACTION,
+            tier=result_tier,
             data=data_res,
         )
