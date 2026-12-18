@@ -8,6 +8,7 @@ whitelisted apps, and relevant user memories).
 from __future__ import annotations
 
 import datetime
+import re
 from typing import Any
 
 import config
@@ -15,6 +16,17 @@ from core.conversation import extract_referents_from_actions
 from core.window_control import get_foreground_window_process_name, get_foreground_window_title
 from memory.store import Memory
 from skills import get_tool_schemas, load_all_skills
+
+
+def sanitize_untrusted_text(text: str, max_len: int = 120) -> str:
+    """Strip control characters/newlines and truncate untrusted UI strings cleanly."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", " ", str(text))
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) > max_len:
+        return cleaned[:max_len] + "..."
+    return cleaned
 
 
 def build_planner_context(
@@ -35,8 +47,8 @@ def build_planner_context(
     load_all_skills()
 
     now = datetime.datetime.now()
-    active_window = get_foreground_window_title()
-    active_process = get_foreground_window_process_name()
+    active_window = sanitize_untrusted_text(get_foreground_window_title(), max_len=120)
+    active_process = sanitize_untrusted_text(get_foreground_window_process_name(), max_len=64)
 
     # Cap history to last 6 turns
     turns = (conversation_history or [])[-6:]
@@ -51,11 +63,13 @@ def build_planner_context(
     facts = memory.data.get("facts", {})
     corrections = memory.data.get("corrections", {})
     fav_folders = memory.data.get("favourite_folders", {})
+    macros = sorted(list(memory.data.get("macros", {}).keys()))[:20]
 
     memories_summary = {
         "favourite_folders": fav_folders,
         "known_facts": dict(list(facts.items())[:10]),
         "user_corrections": dict(list(corrections.items())[:5]),
+        "saved_macros": macros,
     }
 
     referents = extract_referents_from_actions(actions)
@@ -65,6 +79,7 @@ def build_planner_context(
 
     return {
         "current_datetime": now.strftime("%Y-%m-%d %H:%M:%S (%A)"),
+        "quiet_hours_active": config.is_quiet_hours(now),
         "active_window": active_window or "Unknown",
         "active_process": active_process or "Unknown",
         "user_name": user_name,
