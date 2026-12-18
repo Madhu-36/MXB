@@ -8,7 +8,18 @@ from unittest.mock import MagicMock
 import pytest
 
 import config
-from voice.tts import NullTTSBackend, Speaker, create_tts_backend
+from config import format_for_speech
+from voice.tts import NullTTSBackend, Speaker, create_tts_backend, split_sentences
+
+
+def test_split_sentences_preserves_decimals_and_initials():
+    assert split_sentences("Done, M. Saved 3.5 MB to Desktop! Want anything else?") == [
+        "Done, M.",
+        "Saved 3.5 MB to Desktop!",
+        "Want anything else?",
+    ]
+    assert split_sentences("Single phrase") == ["Single phrase"]
+    assert split_sentences("") == []
 
 
 def test_tts_factory_null_and_unsupported():
@@ -42,3 +53,31 @@ def test_speaker_rate_volume_clamping_and_injected_backend():
     assert spoken_items == ["Done, Em."]
     spk.stop()
     mock_backend.stop.assert_called()
+
+
+def test_speaker_streams_sentences_and_stop_resets_safely_for_next_utterance():
+    spoken_items = []
+    first_started = MagicMock()
+
+    def slow_speak(text):
+        spoken_items.append(text)
+        if "First sentence" in text:
+            time.sleep(0.15)
+
+    mock_backend = MagicMock()
+    mock_backend.speak.side_effect = slow_speak
+    spk = Speaker(backend=mock_backend)
+
+    # Stream two sentences and interrupt quickly -> stop discards queued tail
+    spk.say("First sentence. Second sentence.")
+    time.sleep(0.05)
+    spk.stop()
+    time.sleep(0.15)
+    assert "Second sentence." not in spoken_items
+
+    # Subsequent say() after stop() must NOT be dropped by stale stop_event
+    spk.say("Fresh message.")
+    deadline = time.time() + 1.5
+    while "Fresh message." not in spoken_items and time.time() < deadline:
+        time.sleep(0.02)
+    assert "Fresh message." in spoken_items

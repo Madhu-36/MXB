@@ -118,7 +118,7 @@ def voice_loop(
     print(f"\n{config.ASSISTANT_NAME} – Voice Mode", flush=True)
     print(f"Hold [{config.PUSH_TO_TALK_KEY.upper()}] to start or speak when idle.", flush=True)
     print(f"After {config.ASSISTANT_NAME} speaks, follow-up listening stays active for {config.CONVERSATION_WINDOW:.0f}s.", flush=True)
-    print(f"Press [{config.KILL_SWITCH_KEY.upper()}] to immediately cancel or quit.", flush=True)
+    print(f"Press [{config.TTS_STOP_KEY.upper()}] to stop speech, [{config.KILL_SWITCH_KEY.upper()}] to exit.", flush=True)
     print(f"STT Language: {config.STT_LANGUAGE} | Provider: {config.LLM_PROVIDER}\n", flush=True)
 
     sample_rate = config.AUDIO_SAMPLE_RATE
@@ -180,7 +180,12 @@ def voice_loop(
                         pass
                 break
 
-            # 2. Mute microphone capture while MXB is actively speaking to prevent audio feedback
+            # 2. Speech interrupt hotkey (F10) & mute mic while MXB speaks
+            if kb.is_pressed(config.TTS_STOP_KEY) and brain.speaker and hasattr(brain.speaker, "stop"):
+                brain.speaker.stop()
+                if hud and hud.snapshot.state == HUDState.SPEAKING:
+                    hud.set_state(HUDState.IDLE)
+
             if brain.speaker and hasattr(brain.speaker, "is_speaking") and brain.speaker.is_speaking:
                 if hud and hud.snapshot.state != HUDState.SPEAKING:
                     hud.set_state(HUDState.SPEAKING)
@@ -629,6 +634,14 @@ def main() -> None:
                 config.HUD_HOTKEY,
                 lambda: root.after(0, hud_window.toggle_visibility),
             )
+            if speaker and hasattr(speaker, "stop"):
+                kb.add_hotkey(
+                    config.TTS_STOP_KEY,
+                    lambda: (
+                        speaker.stop(),
+                        hud_ctrl.set_state(HUDState.IDLE),
+                    ),
+                )
         except Exception:
             pass
 

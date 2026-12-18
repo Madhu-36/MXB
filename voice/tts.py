@@ -60,6 +60,27 @@ class SapiTTSBackend:
             pass
 
 
+def split_sentences(text: str) -> list[str]:
+    """Split text into natural speakable sentences while preserving decimals and initials."""
+    clean = re.sub(r"\s+", " ", text.strip())
+    if not clean:
+        return []
+    # Split on sentence-ending punctuation followed by whitespace (preserve decimals & common titles)
+    parts = re.split(r"(?<!\d)(?<!\b(?:Mr|Ms|Dr|St|vs))([.!?])\s+", clean)
+    sentences: list[str] = []
+    idx = 0
+    while idx < len(parts):
+        chunk = parts[idx].strip()
+        if idx + 1 < len(parts) and parts[idx + 1] in (".", "!", "?"):
+            chunk += parts[idx + 1]
+            idx += 2
+        else:
+            idx += 1
+        if chunk:
+            sentences.append(chunk)
+    return sentences or [clean]
+
+
 def create_tts_backend(
     engine_name: str | None = None,
     rate: int = config.TTS_RATE,
@@ -107,15 +128,18 @@ class Speaker:
         return self._is_speaking
 
     def say(self, text: str) -> None:
-        """Enqueue text for speech playback, formatting phonetic abbreviations."""
+        """Enqueue text sentence-by-sentence so the first sentence starts speaking immediately."""
         if getattr(config, "SILENT_MODE", False):
             return
         clean = text.strip()
         if not clean:
             return
-        spoken = config.format_for_speech(clean)
+        formatted = config.format_for_speech(clean)
+        sentences = split_sentences(formatted)
         with self._lock:
-            self._queue.append(spoken)
+            # Clear stale stop signal atomically before queuing fresh speech
+            self._stop_event.clear()
+            self._queue.extend(sentences)
 
     def stop(self) -> None:
         """Interrupt and clear any pending or in-progress speech."""
