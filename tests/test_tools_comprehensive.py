@@ -716,3 +716,23 @@ def test_tool_recall_memories_summary_and_topic_filter(context):
     res_brain = brain.process("what do you remember?")
     assert res_brain.success is True
     assert "1 facts" in res_brain.reply
+
+
+def test_tool_system_status_all_and_specific_metrics(context):
+    from skills.tool_system_status import system_status
+    from core.brain import Brain
+
+    res_all = system_status({"metric": "all"}, context)
+    assert res_all.success is True
+    assert "RAM" in res_all.message
+    assert "Uptime:" in res_all.data.get("detail", "")
+
+    assert system_status({"metric": "memory"}, context).success is True
+    assert system_status({"metric": "disk"}, context).success is True
+    assert system_status({"metric": "battery"}, context).success is True
+
+    brain = Brain(memory=context.memory)
+    brain._llm_fallback_announced = True
+    res_legacy = brain.process("battery status")
+    assert res_legacy.success is True
+    assert "battery" in res_legacy.reply.lower()
