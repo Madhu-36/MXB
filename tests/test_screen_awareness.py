@@ -42,3 +42,47 @@ def test_downsample_bgra_2x_halves_dimensions():
     down, nw, nh = _downsample_bgra_2x(buf, 4, 4)
     assert (nw, nh) == (2, 2)
     assert len(down) == 2 * 2 * 4
+
+
+def test_llm_client_call_vision_formats_provider_payloads(monkeypatch):
+    import json
+    from unittest.mock import MagicMock, patch
+    import config
+    from core.planner import LLMClient
+
+    monkeypatch.setattr(config, "get_api_key", lambda: "test-key")
+    img_b64 = base64.b64encode(b"fake-png-bytes").decode("ascii")
+
+    sent_payloads = []
+
+    def make_fake_urlopen(response_bytes):
+        def fake_urlopen(req, timeout=None):
+            sent_payloads.append(json.loads(req.data.decode("utf-8")))
+            resp = MagicMock()
+            resp.__enter__ = MagicMock(return_value=resp)
+            resp.__exit__ = MagicMock(return_value=False)
+            resp.read.return_value = response_bytes
+            return resp
+        return fake_urlopen
+
+    # 1. Anthropic multimodal format
+    ant = LLMClient(provider="anthropic", model="claude-3-5-haiku-20241022")
+    with patch("urllib.request.urlopen", side_effect=make_fake_urlopen(b'{"content": [{"type": "text", "text": "Notepad open."}]}')):
+        out = ant.call_vision("sys", "what is visible?", img_b64)
+    assert out == "Notepad open."
+    assert sent_payloads[-1]["messages"][0]["content"][0]["type"] == "image"
+    assert sent_payloads[-1]["messages"][0]["content"][0]["source"]["data"] == img_b64
+
+    # 2. Ollama images list format
+    oll = LLMClient(provider="ollama", model="llava")
+    with patch("urllib.request.urlopen", side_effect=make_fake_urlopen(b'{"message": {"content": "Editor visible."}}')):
+        out_oll = oll.call_vision("sys", "describe screen", img_b64)
+    assert out_oll == "Editor visible."
+    assert sent_payloads[-1]["messages"][1]["images"] == [img_b64]
+
+    # 3. OpenAI image_url format
+    oai = LLMClient(provider="openai_compatible", model="gpt-4o-mini", base_url="https://api.openai.com/v1")
+    with patch("urllib.request.urlopen", side_effect=make_fake_urlopen(b'{"choices": [{"message": {"content": "Browser visible."}}]}')):
+        out_oai = oai.call_vision("sys", "describe screen", img_b64)
+    assert out_oai == "Browser visible."
+    assert sent_payloads[-1]["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")

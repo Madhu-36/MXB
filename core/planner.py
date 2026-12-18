@@ -147,7 +147,44 @@ class LLMClient:
         else:
             raise ValueError(f"Unsupported LLM provider: '{self.provider}'")
 
-    def _call_anthropic(self, system_prompt: str, user_content: str) -> str:
+    def call_vision(
+        self,
+        system_prompt: str,
+        prompt: str,
+        image_base64: str,
+        media_type: str = "image/png",
+    ) -> str:
+        """Dispatch multimodal text+image query to selected vision-capable provider."""
+        if self.provider == "mock" or self.mock_handler is not None:
+            if self.mock_handler:
+                return self.mock_handler(system_prompt, f"[VISION {len(image_base64)} b64] {prompt}")
+            return "Screen inspection shows a mock desktop window."
+
+        if self.provider == "anthropic":
+            blocks: list[dict[str, Any]] = [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": media_type,
+                        "data": image_base64,
+                    },
+                },
+                {"type": "text", "text": prompt},
+            ]
+            return self._call_anthropic(system_prompt, blocks)
+        elif self.provider == "ollama":
+            return self._call_ollama(system_prompt, prompt, images=[image_base64])
+        elif self.provider == "openai_compatible":
+            oai_blocks: list[dict[str, Any]] = [
+                {"type": "text", "text": prompt},
+                {"type": "image_url", "image_url": {"url": f"data:{media_type};base64,{image_base64}"}},
+            ]
+            return self._call_openai(system_prompt, oai_blocks)
+        else:
+            raise ValueError(f"Unsupported LLM provider: '{self.provider}'")
+
+    def _call_anthropic(self, system_prompt: str, user_content: str | list[dict[str, Any]]) -> str:
         """Call Anthropic Messages API via urllib.request."""
         api_key = config.get_api_key()
         if not api_key:
@@ -188,15 +225,23 @@ class LLMClient:
             text_parts = [item.get("text", "") for item in content_list if item.get("type") == "text"]
             return "".join(text_parts).strip()
 
-    def _call_ollama(self, system_prompt: str, user_content: str) -> str:
+    def _call_ollama(
+        self,
+        system_prompt: str,
+        user_content: str,
+        images: list[str] | None = None,
+    ) -> str:
         """Call local Ollama /api/chat endpoint."""
         url = f"{self.base_url.rstrip('/')}/api/chat"
         headers = {"content-type": "application/json"}
+        user_msg: dict[str, Any] = {"role": "user", "content": user_content}
+        if images:
+            user_msg["images"] = images
         payload = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
+                user_msg,
             ],
             "stream": False,
             "options": {"temperature": 0.0},
@@ -210,7 +255,7 @@ class LLMClient:
             msg = data.get("message", {})
             return msg.get("content", "").strip()
 
-    def _call_openai(self, system_prompt: str, user_content: str) -> str:
+    def _call_openai(self, system_prompt: str, user_content: str | list[dict[str, Any]]) -> str:
         """Call OpenAI-compatible completions endpoint."""
         api_key = config.get_api_key()
         base = self.base_url.rstrip("/")
