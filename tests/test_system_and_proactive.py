@@ -38,3 +38,23 @@ def test_network_status_handles_offline_cleanly():
     with patch("socket.create_connection", side_effect=OSError("unreachable")):
         res = get_network_status()
         assert res["online"] is False
+
+
+def test_quiet_hours_wraparound_and_toggle(monkeypatch):
+    import datetime
+    import config
+
+    monkeypatch.setattr(config, "QUIET_HOURS_ENABLED", True)
+    monkeypatch.setattr(config, "QUIET_HOURS_START", 22)
+    monkeypatch.setattr(config, "QUIET_HOURS_END", 7)
+
+    assert config.is_quiet_hours(datetime.datetime(2026, 1, 1, 23, 30)) is True
+    assert config.is_quiet_hours(datetime.datetime(2026, 1, 1, 2, 0)) is True
+    assert config.is_quiet_hours(datetime.datetime(2026, 1, 1, 6, 59)) is True
+    assert config.is_quiet_hours(datetime.datetime(2026, 1, 1, 7, 0)) is False
+    assert config.is_quiet_hours(datetime.datetime(2026, 1, 1, 15, 0)) is False
+    assert config.is_quiet_hours(datetime.datetime(2026, 1, 1, 21, 59)) is False
+
+    # Disabled toggle overrides window
+    monkeypatch.setattr(config, "QUIET_HOURS_ENABLED", False)
+    assert config.is_quiet_hours(datetime.datetime(2026, 1, 1, 23, 30)) is False

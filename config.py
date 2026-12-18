@@ -21,6 +21,7 @@ PROMPTS_DIR: Path = PROJECT_DIR / "prompts"
 PROMPTS_DIR.mkdir(parents=True, exist_ok=True)
 
 MEMORY_FILE: Path = DATA_DIR / "memory.json"
+REMINDERS_FILE: Path = DATA_DIR / "reminders.json"
 LOG_FILE: Path = DATA_DIR / "action_log.jsonl"
 ACTIONS_LOG: Path = DATA_DIR / "actions.log"
 STT_ERROR_LOG: Path = DATA_DIR / "stt_errors.log"
@@ -218,6 +219,36 @@ HUD_HOTKEY: str = "f8"
 HUD_ALPHA: float = float(os.environ.get("MXB_HUD_ALPHA", "0.90"))
 HUD_WIDTH: int = 360
 HUD_HEIGHT: int = 440
+
+# ---------------------------------------------------------------------------
+# Proactive Companion Settings (All Easy to Toggle / Opt-In)
+# ---------------------------------------------------------------------------
+
+PROACTIVE_BRIEFING_ENABLED: bool = os.environ.get("MXB_PROACTIVE_BRIEFING", "1").lower() in ("1", "true", "yes")
+PROACTIVE_HABITS_ENABLED: bool = os.environ.get("MXB_PROACTIVE_HABITS", "0").lower() in ("1", "true", "yes")
+WEATHER_ENABLED: bool = os.environ.get("MXB_WEATHER_ENABLED", "0").lower() in ("1", "true", "yes")
+WEATHER_LATITUDE: float = float(os.environ.get("MXB_WEATHER_LAT", "12.9716"))
+WEATHER_LONGITUDE: float = float(os.environ.get("MXB_WEATHER_LON", "77.5946"))
+QUIET_HOURS_START: int = int(os.environ.get("MXB_QUIET_START", "22"))   # 22:00 (10 PM)
+QUIET_HOURS_END: int = int(os.environ.get("MXB_QUIET_END", "7"))        # 07:00 (7 AM)
+QUIET_HOURS_ENABLED: bool = os.environ.get("MXB_QUIET_HOURS", "1").lower() in ("1", "true", "yes")
+
+
+def is_quiet_hours(now=None) -> bool:
+    """Return True if current local hour falls inside the configured quiet window."""
+    if not QUIET_HOURS_ENABLED:
+        return False
+    import datetime
+
+    current = now or datetime.datetime.now()
+    hour = current.hour
+    start = QUIET_HOURS_START % 24
+    end = QUIET_HOURS_END % 24
+    if start == end:
+        return False
+    if start < end:
+        return start <= hour < end
+    return hour >= start or hour < end
 
 # ---------------------------------------------------------------------------
 # Hotkeys & Controls
