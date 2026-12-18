@@ -18,6 +18,7 @@ from skills.base import RiskTier, SkillContext, SkillResult, ToolExecutionContex
 
 MAX_CONVERSATION_TURNS = 24
 MAX_RECENT_ACTIONS = 30
+MAX_REPLAN_ATTEMPTS = 2
 
 
 class Brain:
@@ -160,6 +161,68 @@ class Brain:
         )
 
         exec_result: PlanExecutionResult = execute_plan(val_result, tool_ctx)
+
+        # Bounded automatic recovery (max 2 replans) on step/verification failure
+        replan_attempt = 0
+        while (
+            not exec_result.success
+            and not exec_result.aborted
+            and exec_result.error_message != "User denied confirmation"
+            and not self.dry_run
+            and hasattr(self.planner, "replan")
+            and replan_attempt < MAX_REPLAN_ATTEMPTS
+        ):
+            replan_attempt += 1
+            recovery_context = build_planner_context(
+                memory=self.memory,
+                conversation_history=self.conversation_history,
+                recent_actions=self.recent_actions,
+            )
+            replan_dict = self.planner.replan(
+                transcript=text,
+                failed_plan=plan,
+                failed_step_index=exec_result.failed_step_index,
+                error_message=exec_result.error_message or exec_result.reply,
+                step_results=exec_result.step_results,
+                context_data=recovery_context,
+                attempt=replan_attempt,
+            )
+            if not replan_dict or not isinstance(replan_dict, dict):
+                break
+
+            replan_val = validate_plan(
+                replan_dict,
+                custom_folders=custom_folders,
+                custom_whitelist=custom_whitelist,
+            )
+            if not replan_val.is_valid:
+                log_action("replan_rejected", {"attempt": replan_attempt, "errors": replan_val.errors})
+                break
+
+            plan = replan_dict
+            val_result = replan_val
+            replan_ctx = ToolExecutionContext(
+                memory=self.memory,
+                speaker=self.speaker,
+                confirm_callback=self.confirm_callback,
+                is_abort_requested=_check_abort,
+                dry_run=self.dry_run,
+                recent_actions=self.recent_actions,
+                hud=self.hud,
+            )
+            exec_result = execute_plan(val_result, replan_ctx)
+
+        # Ensure failure details are spoken aloud once after retries are exhausted
+        if (
+            not exec_result.success
+            and not exec_result.aborted
+            and exec_result.error_message != "User denied confirmation"
+            and not self.dry_run
+            and self.speaker
+            and hasattr(self.speaker, "say")
+            and not config.SILENT_MODE
+        ):
+            self.speaker.say(config.format_for_speech(exec_result.reply))
 
         # Step 6: Update bounded conversation and per-step action history
         self.conversation_history.append({"user": text, "assistant": exec_result.reply})

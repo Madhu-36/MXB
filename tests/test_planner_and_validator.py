@@ -376,3 +376,97 @@ def test_validator_handles_malformed_types_enums_and_bad_names():
     res_bad_name = validate_plan({"confidence": 0.9, "steps": [{"tool": "set_address_term", "args": {"address_term": "a cab"}}]})
     assert res_bad_name.is_valid is False
     assert any("valid 1-2 word name" in e for e in res_bad_name.errors)
+
+
+def test_brain_replans_and_recovers_on_step_failure(tmp_path):
+    """Verify Brain invokes Planner.replan() when a step fails and recovers safely."""
+    mem = Memory(filepath=tmp_path / "mem.json")
+    mem.data.setdefault("favourite_folders", {})["tmp"] = str(tmp_path)
+    missing_file = tmp_path / "missing.txt"
+    fallback_file = tmp_path / "created_on_replan.txt"
+
+    responses = [
+        # Initial plan fails because missing.txt does not exist
+        json.dumps({
+            "understood": "Read missing file",
+            "confidence": 0.95,
+            "steps": [{"tool": "read_file", "args": {"filepath": str(missing_file)}}],
+            "reply": "Read file.",
+        }),
+        # Replan recovers by writing the requested file instead
+        json.dumps({
+            "understood": "Create missing file on recovery",
+            "confidence": 0.95,
+            "steps": [{"tool": "write_file", "args": {"filepath": str(fallback_file), "content": "recovered"}}],
+            "reply": "Created fallback file.",
+        }),
+    ]
+
+    speaker = MagicMock()
+    client = LLMClient(provider="mock", mock_handler=lambda s, u: responses.pop(0))
+    brain = Brain(memory=mem, planner=Planner(client=client), speaker=speaker, dry_run=False)
+
+    with patch("keyboard.is_pressed", return_value=False):
+        res = brain.process("handle my note")
+
+    assert res.success is True
+    assert res.reply == "Created fallback file."
+    assert fallback_file.read_text(encoding="utf-8") == "recovered"
+
+
+def test_brain_enforces_max_two_replans_and_speaks_failure(tmp_path):
+    """Verify Brain stops after 2 replan attempts on persistent failures and reports aloud."""
+    mem = Memory(filepath=tmp_path / "mem.json")
+    mem.data.setdefault("favourite_folders", {})["tmp"] = str(tmp_path)
+    call_count = [0]
+
+    def always_failing_plan(sys_p, usr_p):
+        call_count[0] += 1
+        return json.dumps({
+            "understood": "Read missing file",
+            "confidence": 0.9,
+            "steps": [{"tool": "read_file", "args": {"filepath": str(tmp_path / "never_exists.txt")}}],
+            "reply": "Done.",
+        })
+
+    speaker = MagicMock()
+    client = LLMClient(provider="mock", mock_handler=always_failing_plan)
+    brain = Brain(memory=mem, planner=Planner(client=client), speaker=speaker, dry_run=False)
+
+    with patch("keyboard.is_pressed", return_value=False):
+        res = brain.process("read nonexistent file")
+
+    assert res.success is False
+    # 1 initial plan + max 2 replans = 3 calls total
+    assert call_count[0] == 3
+    # Failure explanation spoken aloud at end
+    assert any("failed" in call[0][0].lower() for call in speaker.say.call_args_list)
+
+
+def test_brain_does_not_replan_on_user_denial(tmp_path):
+    """Verify Brain never loops or replans when the user denies an ASK confirmation."""
+    mem = Memory(filepath=tmp_path / "mem.json")
+    mem.data.setdefault("favourite_folders", {})["tmp"] = str(tmp_path)
+    target = tmp_path / "important.txt"
+    target.write_text("keep")
+
+    call_count = [0]
+
+    def delete_plan(sys_p, usr_p):
+        call_count[0] += 1
+        return json.dumps({
+            "understood": "Delete file",
+            "confidence": 0.95,
+            "steps": [{"tool": "delete_file", "args": {"filepath": str(target)}}],
+            "reply": "Deleted.",
+        })
+
+    client = LLMClient(provider="mock", mock_handler=delete_plan)
+    brain = Brain(memory=mem, planner=Planner(client=client), confirm_callback=lambda p: False, dry_run=False)
+
+    res = brain.process("delete important.txt")
+    assert res.success is False
+    assert "cancelled" in res.reply.lower()
+    # Must NOT retry or replan after explicit user denial
+    assert call_count[0] == 1
+    assert target.exists()
