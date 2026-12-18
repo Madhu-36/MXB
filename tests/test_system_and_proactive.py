@@ -135,3 +135,43 @@ def test_habit_detector_suggests_once_and_respects_dont_ask_again(tmp_path):
     reloaded = Memory(filepath=tmp_path / "mem.json")
     assert reloaded.data["habit_suggestions_muted"] is True
     assert detect_recurring_habit(reloaded, log_file=log_path) is None
+
+
+def test_morning_briefing_tool_and_legacy_trigger(tmp_path, monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+    import config
+    from core.brain import Brain
+    from memory.store import Memory
+    from skills.base import ToolExecutionContext
+    from skills.tool_morning_briefing import morning_briefing
+
+    mem = Memory(filepath=tmp_path / "mem.json")
+    mem.set_fact("standup", "10 AM")
+    monkeypatch.setattr(config, "REMINDERS_FILE", tmp_path / "empty_rem.json")
+    monkeypatch.setattr(config, "WEATHER_ENABLED", True)
+
+    fake_resp = MagicMock()
+    fake_resp.__enter__ = MagicMock(return_value=fake_resp)
+    fake_resp.__exit__ = MagicMock(return_value=False)
+    fake_resp.read.return_value = json.dumps({
+        "current_weather": {"temperature": 26.4, "windspeed": 8.2}
+    }).encode("utf-8")
+
+    with patch("urllib.request.urlopen", return_value=fake_resp):
+        ctx = ToolExecutionContext(memory=mem)
+        res = morning_briefing({}, ctx)
+
+    assert res.success is True
+    assert "Good morning, M." in res.message
+    assert "26.4 degrees Celsius" in res.message
+    assert "standup is 10 AM" in res.message
+    assert "standup: 10 AM" in res.data["detail"]
+
+    # Also test offline resilience + legacy 'good morning' route
+    monkeypatch.setattr(config, "WEATHER_ENABLED", False)
+    brain = Brain(memory=mem)
+    brain._llm_fallback_announced = True
+    legacy_res = brain.process("good morning")
+    assert legacy_res.success is True
+    assert "Good morning, M." in legacy_res.reply
