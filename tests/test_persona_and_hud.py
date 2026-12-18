@@ -587,6 +587,14 @@ def test_hud_window_drag_clamping_and_silent_startup(monkeypatch):
         win = HUDWindow(root, ctrl)
         assert win.btn_silent.cget("text") == "🔇"
         assert ctrl.snapshot.silent_mode is True
+        assert "F9 Speak" in win.lbl_footer.cget("text")
+
+        # Simulate plan event + step completion and drain events synchronously
+        ctrl.set_plan("Write notes", ["1. Open notepad", "2. Save file"])
+        ctrl.update_step(1, StepStatus.OK)
+        ctrl.update_step(2, StepStatus.OK)
+        win._process_events()
+        assert "(2/2)" in win.lbl_plan_title.cget("text")
         win.close()
     finally:
         root.destroy()

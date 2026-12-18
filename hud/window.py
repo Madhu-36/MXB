@@ -67,6 +67,7 @@ class HUDWindow:
         self._after_events_id: str | None = None
         self._after_orb_id: str | None = None
         self._closed = False
+        self._step_rows: list[tk.Frame] = []
 
         # Setup window properties
         self._setup_window()
@@ -304,6 +305,18 @@ class HUDWindow:
         )
         # Hidden until detail arrives
         self.txt_detail.pack_forget()
+
+        # 4. Subtle Hotkey & Mode Footer Bar
+        quiet_tag = " · QUIET" if config.is_quiet_hours() else ""
+        self.lbl_footer = tk.Label(
+            self.body_frame,
+            text=f"F9 Speak · F10 Mute TTS · F8 Toggle · Esc Quit{quiet_tag}",
+            font=("Segoe UI", 7),
+            fg=COLOR_DIM,
+            bg=COLOR_BG,
+            anchor="w",
+        )
+        self.lbl_footer.pack(fill=tk.X, pady=(4, 0))
 
     def _bind_events(self) -> None:
         """Bind mouse dragging to window and header."""
@@ -594,12 +607,19 @@ class HUDWindow:
             self.lbl_plan_title.config(text="PLAN")
             return
 
-        self.lbl_plan_title.config(text=f"PLAN: {title[:35]}" if title else "PLAN")
+        self._step_total = len(steps)
+        self._step_done = 0
+        self._plan_title_base = title[:28] if title else "PLAN"
+        self.lbl_plan_title.config(
+            text=f"PLAN: {self._plan_title_base} (0/{self._step_total})" if title else f"PLAN (0/{self._step_total})"
+        )
 
+        self._step_rows = []
         for idx, desc in enumerate(steps):
             step_num = idx + 1
             row = tk.Frame(self.steps_container, bg=COLOR_PANEL)
             row.pack(fill=tk.X, pady=1)
+            self._step_rows.append(row)
 
             lbl_icon = tk.Label(
                 row,
@@ -626,7 +646,7 @@ class HUDWindow:
 
     def _update_step_widget(self, index: int, status: StepStatus, error: str | None = None) -> None:
         """Update icon/color of a specific step."""
-        rows = self.steps_container.winfo_children()
+        rows = getattr(self, "_step_rows", [])
         # Note: rows index is index - 1
         row_idx = index - 1
         if 0 <= row_idx < len(rows):
@@ -640,6 +660,10 @@ class HUDWindow:
                 elif status == StepStatus.OK:
                     icon_lbl.config(text="✓", fg=COLOR_SUCCESS)
                     desc_lbl.config(fg=COLOR_SUCCESS)
+                    self._step_done = getattr(self, "_step_done", 0) + 1
+                    total = getattr(self, "_step_total", len(rows))
+                    base = getattr(self, "_plan_title_base", "PLAN")
+                    self.lbl_plan_title.config(text=f"PLAN: {base} ({self._step_done}/{total})")
                 elif status == StepStatus.FAILED:
                     icon_lbl.config(text="✗", fg=COLOR_ERROR)
                     err_hint = f" ({error})" if error else ""
@@ -647,6 +671,7 @@ class HUDWindow:
 
     def _clear_plan_widgets(self) -> None:
         """Remove all step rows."""
+        self._step_rows = []
         for child in self.steps_container.winfo_children():
             child.destroy()
         self.lbl_no_plan = tk.Label(
