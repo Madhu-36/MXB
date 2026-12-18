@@ -294,3 +294,34 @@ def test_text_loop_no_duplicate_reply_output(tmp_path, capsys):
 
     captured = capsys.readouterr().out
     assert captured.count("MXB> Single mock reply.") == 1
+
+
+def test_proactive_habit_offer_gates_on_opt_in_and_confirm(tmp_path, monkeypatch):
+    """Ensure startup habit offer is skipped when disabled/quiet, and saves macro only on yes."""
+    import json
+    from main import check_proactive_habit_offer
+
+    mem = Memory(filepath=tmp_path / "mem.json")
+    log_path = tmp_path / "action_log.jsonl"
+    entries = []
+    for day in ("2026-12-10", "2026-12-11", "2026-12-12"):
+        entries.append({"timestamp": f"{day}T08:05:00", "action": "open_app", "details": {"app": "notepad"}})
+        entries.append({"timestamp": f"{day}T08:06:00", "action": "tell_time", "details": {}})
+        entries.append({"timestamp": f"{day}T08:07:00", "action": "tell_date", "details": {}})
+    log_path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+
+    # Disabled by default
+    monkeypatch.setattr(config, "PROACTIVE_HABITS_ENABLED", False)
+    assert check_proactive_habit_offer(mem, confirm_handler=lambda p: True, log_file=log_path) is False
+
+    # Quiet hours blocks offer
+    monkeypatch.setattr(config, "PROACTIVE_HABITS_ENABLED", True)
+    monkeypatch.setattr(config, "is_quiet_hours", lambda now=None: True)
+    assert check_proactive_habit_offer(mem, confirm_handler=lambda p: True, log_file=log_path) is False
+
+    # Active hours + yes creates macro once
+    monkeypatch.setattr(config, "is_quiet_hours", lambda now=None: False)
+    assert check_proactive_habit_offer(mem, confirm_handler=lambda p: True, log_file=log_path) is True
+    assert "habit_08h" in mem.data["macros"]
+    # Second call will not nag again
+    assert check_proactive_habit_offer(mem, confirm_handler=lambda p: True, log_file=log_path) is False

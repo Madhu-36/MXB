@@ -531,6 +531,39 @@ def make_confirm_handler(
     return voice_confirm
 
 
+def check_proactive_habit_offer(
+    memory: Memory,
+    confirm_handler: Callable[[str], bool] | None = None,
+    log_file: Path | None = None,
+) -> bool:
+    """Offer once at startup to save a detected recurring habit as a macro (opt-in only)."""
+    if not getattr(config, "PROACTIVE_HABITS_ENABLED", False) or config.is_quiet_hours():
+        return False
+
+    from core.habits import detect_recurring_habit, record_habit_outcome
+
+    suggestion = detect_recurring_habit(memory, log_file=log_file)
+    if not suggestion or not confirm_handler:
+        return False
+
+    approved = bool(confirm_handler(suggestion.prompt))
+    record_habit_outcome(memory, suggestion.signature, accepted=approved)
+    if approved:
+        steps: list[dict[str, Any]] = []
+        for token in suggestion.actions:
+            if token.startswith("open_app:"):
+                steps.append({"tool": "open_app", "args": {"app_name": token.split(":", 1)[1]}})
+            elif token == "tell_time":
+                steps.append({"tool": "get_datetime", "args": {"query_type": "time"}})
+            elif token == "tell_date":
+                steps.append({"tool": "get_datetime", "args": {"query_type": "date"}})
+        if steps:
+            macro_name = f"habit_{suggestion.target_hour:02d}h"
+            memory.data.setdefault("macros", {})[macro_name] = steps
+            memory.save()
+    return approved
+
+
 def main() -> None:
     """CLI Entry point for MXB."""
     parser = argparse.ArgumentParser(description=f"{config.ASSISTANT_NAME} – Machine eXecutive Brain")
@@ -600,6 +633,21 @@ def main() -> None:
         "dry_run": args.dry_run,
         "hud": use_gui_hud,
     })
+
+    if not args.dry_run:
+        try:
+            from core.scheduler import restore_pending_schedules
+            restore_pending_schedules(
+                on_fire=lambda msg: speaker.say(msg) if speaker and hasattr(speaker, "say") else None,
+            )
+        except Exception:
+            pass
+
+        if getattr(config, "PROACTIVE_HABITS_ENABLED", False):
+            try:
+                check_proactive_habit_offer(memory, confirm_handler=confirm_handler)
+            except Exception:
+                pass
 
     if args.text:
         text_loop(brain, hud_ctrl)
