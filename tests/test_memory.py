@@ -59,3 +59,26 @@ def test_memory_persists_facts_and_macros(tmp_path):
     assert reloaded.data["macros"]["morning"] == [{"tool": "get_datetime", "args": {"query_type": "date"}}]
     # No leftover temp file after atomic replace
     assert not mem_file.with_name(f".{mem_file.name}.tmp").exists()
+
+
+def test_memory_blocks_secrets_and_enforces_caps(tmp_path, monkeypatch):
+    import pytest
+    from memory.store import MAX_FACTS_COUNT, is_sensitive_secret
+
+    mem = Memory(filepath=tmp_path / "memory.json")
+
+    with pytest.raises(ValueError, match="secrets"):
+        mem.set_fact("my password", "hunter2")
+
+    with pytest.raises(ValueError, match="secrets"):
+        mem.set_fact("token", "sk-ant-api03-secretvalue123456")
+
+    monkeypatch.setenv("MXB_API_KEY", "super_live_secret_token_99")
+    assert is_sensitive_secret("note", "key is super_live_secret_token_99") is True
+
+    # Verify cap enforcement
+    for i in range(MAX_FACTS_COUNT + 15):
+        mem.set_fact(f"fact_{i}", f"val_{i}")
+    assert len(mem.data["facts"]) == MAX_FACTS_COUNT
+    assert "fact_0" not in mem.data["facts"]
+    assert f"fact_{MAX_FACTS_COUNT + 14}" in mem.data["facts"]

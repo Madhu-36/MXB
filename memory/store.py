@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -11,6 +13,40 @@ from typing import Any
 import config
 from config import MEMORY_FILE
 from safety.logger import log_action
+
+MAX_FACTS_COUNT = 100
+MAX_CORRECTIONS_COUNT = 100
+MAX_MACROS_COUNT = 50
+
+_SECRET_KEY_PATTERN = re.compile(
+    r"\b(?:password|passcode|passphrase|secret|api[_ ]?key|token|private[_ ]?key|pin\s+code|cvv|credit\s*card)\b",
+    re.IGNORECASE,
+)
+_SECRET_VALUE_PATTERNS = [
+    re.compile(r"sk-ant-[A-Za-z0-9_-]{8,}"),
+    re.compile(r"\bsk-[A-Za-z0-9]{16,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+]
+
+
+def is_sensitive_secret(key: str = "", value: str = "") -> bool:
+    """Return True if key or value appears to contain a secret, password, or API key."""
+    combined_text = f"{key} {value}".strip()
+    if not combined_text:
+        return False
+    if key and _SECRET_KEY_PATTERN.search(key):
+        return True
+    if value and _SECRET_KEY_PATTERN.search(value):
+        return True
+    for pat in _SECRET_VALUE_PATTERNS:
+        if pat.search(combined_text):
+            return True
+    active_key = config.get_api_key()
+    if active_key and len(active_key) >= 6 and active_key in combined_text:
+        return True
+    return False
 
 
 class Memory:
@@ -127,10 +163,39 @@ class Memory:
             return self.data["corrections"].get(phrase.lower())
 
     def set_correction(self, phrase: str, corrected: str) -> None:
-        """Save a user correction."""
+        """Save a user correction (blocking secrets and capping dictionary size)."""
+        if is_sensitive_secret(phrase, corrected):
+            raise ValueError("Cannot store secrets, passwords, or API keys in memory.")
         with self._lock:
-            self.data["corrections"][phrase.lower()] = corrected
+            corrs = self.data.setdefault("corrections", {})
+            corrs[phrase.lower()] = corrected
+            while len(corrs) > MAX_CORRECTIONS_COUNT:
+                oldest = next(iter(corrs))
+                del corrs[oldest]
         self.save()
+
+    # Facts & Preferences ---------------------------------------------------
+
+    def set_fact(self, key: str, value: str) -> None:
+        """Store a non-sensitive fact or preference, capping storage size."""
+        if is_sensitive_secret(key, value):
+            raise ValueError("Cannot store secrets, passwords, or API keys in memory.")
+        clean_key = key.strip().lower()
+        clean_val = value.strip()
+        with self._lock:
+            facts = self.data.setdefault("facts", {})
+            if clean_key in facts:
+                del facts[clean_key]
+            facts[clean_key] = clean_val
+            while len(facts) > MAX_FACTS_COUNT:
+                oldest = next(iter(facts))
+                del facts[oldest]
+        self.save()
+
+    def get_fact(self, key: str) -> str | None:
+        """Retrieve a stored fact by key."""
+        with self._lock:
+            return self.data.get("facts", {}).get(key.strip().lower())
 
     # User Identity & Address Terms -----------------------------------------
 
