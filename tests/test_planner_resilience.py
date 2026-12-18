@@ -296,3 +296,39 @@ def test_openai_compatible_endpoint_normalization_and_empty_auth_omission(monkey
     assert captured_req[0].full_url == "http://localhost:8080/v1/chat/completions"
     assert "Authorization" not in captured_req[0].headers
     assert "authorization" not in {k.lower() for k in captured_req[0].headers}
+
+
+def test_planner_replan_includes_failure_context_and_parses_recovery():
+    """Ensure Planner.replan() sends failed step + error context and returns recovered plan."""
+    captured_prompts = []
+
+    def handler(sys_prompt, user_prompt):
+        captured_prompts.append(user_prompt)
+        return json.dumps({
+            "understood": "Fallback to Desktop folder instead",
+            "confidence": 0.9,
+            "steps": [{"tool": "write_file", "args": {"filepath": "Desktop/out.txt", "content": "hi"}}],
+            "reply": "Saved on your Desktop.",
+        })
+
+    client = LLMClient(provider="mock", mock_handler=handler)
+    planner = Planner(client=client)
+
+    failed_plan = {
+        "understood": "Save to invalid",
+        "steps": [{"tool": "read_file", "args": {"filepath": "missing.txt"}}],
+    }
+    recovery = planner.replan(
+        transcript="save hi",
+        failed_plan=failed_plan,
+        failed_step_index=0,
+        error_message="File not found: missing.txt",
+        step_results=[{"step": 1, "tool": "read_file", "success": False, "error": "File not found"}],
+        context_data={"active_window": "Desktop"},
+        attempt=1,
+    )
+
+    assert recovery is not None
+    assert recovery["steps"][0]["tool"] == "write_file"
+    assert "File not found: missing.txt" in captured_prompts[0]
+    assert "missing.txt" in captured_prompts[0]

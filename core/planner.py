@@ -248,6 +248,31 @@ class Planner:
         self.client = client or LLMClient()
         self.system_prompt = get_planner_system_prompt()
 
+    def _request_and_parse(self, system_prompt: str, user_prompt: str, log_label: str = "plan") -> dict[str, Any] | None:
+        """Invoke LLM client with one automatic invalid-JSON retry."""
+        try:
+            raw_output = self.client.call(system_prompt, user_prompt)
+        except Exception as exc:
+            log_action("planner_llm_call_failed", {"error": str(exc), "provider": self.client.provider, "phase": log_label})
+            return None
+
+        plan_dict = parse_planner_json(raw_output)
+        if plan_dict is None:
+            log_action("planner_invalid_json_first_attempt", {"raw": raw_output[:300], "phase": log_label})
+            retry_prompt = (
+                f"{user_prompt}\n\n"
+                "CRITICAL ERROR: Your previous response was not valid JSON. "
+                "Respond with ONLY a raw valid JSON object matching the required schema. No prose, no markdown fences."
+            )
+            try:
+                second_output = self.client.call(system_prompt, retry_prompt)
+                plan_dict = parse_planner_json(second_output)
+            except Exception as exc:
+                log_action("planner_llm_retry_failed", {"error": str(exc), "phase": log_label})
+                return None
+
+        return plan_dict
+
     def plan(
         self,
         transcript: str,
@@ -265,28 +290,7 @@ class Planner:
             "Produce your JSON plan now."
         )
 
-        try:
-            raw_output = self.client.call(system_prompt, user_prompt)
-        except Exception as exc:
-            log_action("planner_llm_call_failed", {"error": str(exc), "provider": self.client.provider})
-            return None
-
-        plan_dict = parse_planner_json(raw_output)
-
-        # Retry once if invalid JSON was returned
-        if plan_dict is None:
-            log_action("planner_invalid_json_first_attempt", {"raw": raw_output[:300]})
-            retry_prompt = (
-                f"{user_prompt}\n\n"
-                "CRITICAL ERROR: Your previous response was not valid JSON. "
-                "Respond with ONLY a raw valid JSON object matching the required schema. No prose, no markdown fences."
-            )
-            try:
-                second_output = self.client.call(self.system_prompt, retry_prompt)
-                plan_dict = parse_planner_json(second_output)
-            except Exception as exc:
-                log_action("planner_llm_retry_failed", {"error": str(exc)})
-                return None
+        plan_dict = self._request_and_parse(system_prompt, user_prompt, log_label="plan")
 
         if plan_dict:
             log_action("planner_plan_generated", {
@@ -297,3 +301,44 @@ class Planner:
             })
 
         return plan_dict
+
+    def replan(
+        self,
+        transcript: str,
+        failed_plan: dict[str, Any],
+        failed_step_index: int | None,
+        error_message: str,
+        step_results: list[dict[str, Any]],
+        context_data: dict[str, Any],
+        attempt: int = 1,
+    ) -> dict[str, Any] | None:
+        """Propose a recovery plan after a step execution or verification failure."""
+        system_prompt = get_planner_system_prompt()
+        failed_step = None
+        steps = failed_plan.get("steps", [])
+        if failed_step_index is not None and 0 <= failed_step_index < len(steps):
+            failed_step = steps[failed_step_index]
+
+        recovery_payload = {
+            "attempt": attempt,
+            "original_request": transcript,
+            "failed_step_index": (failed_step_index + 1) if failed_step_index is not None else None,
+            "failed_step": failed_step,
+            "error_message": error_message,
+            "completed_so_far": step_results,
+        }
+        user_prompt = (
+            f"Original user request: \"{transcript}\"\n\n"
+            f"Execution failure details:\n{json.dumps(recovery_payload, indent=2)}\n\n"
+            f"Updated context:\n{json.dumps(context_data, indent=2)}\n\n"
+            "Propose an alternative recovery plan (or clarify / stop safely with steps: []) as raw JSON."
+        )
+
+        new_plan = self._request_and_parse(system_prompt, user_prompt, log_label="replan")
+        if new_plan:
+            log_action("planner_replan_generated", {
+                "attempt": attempt,
+                "understood": new_plan.get("understood"),
+                "step_count": len(new_plan.get("steps", [])),
+            })
+        return new_plan
