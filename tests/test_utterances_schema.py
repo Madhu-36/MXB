@@ -33,3 +33,28 @@ def test_utterances_dataset_exists_and_meets_requirements():
 
     for required_cat in ("standard", "sloppy_speech", "stt_error", "pronoun_followup", "correction", "missing_info", "blocked_or_impossible"):
         assert required_cat in categories
+
+
+def test_utterance_eval_harness_passes_smoke_oracle(tmp_path):
+    from core.planner import Planner
+    from memory.store import Memory
+    from run_utterance_eval import (
+        _build_offline_oracle_client,
+        evaluate_dataset,
+        format_results_table,
+        load_utterances,
+    )
+
+    cases = load_utterances()
+    oracle_client = _build_offline_oracle_client(cases)
+    planner = Planner(client=oracle_client)
+    mem = Memory(filepath=tmp_path / "eval_mem.json")
+
+    report = evaluate_dataset(cases, planner=planner, memory=mem)
+    assert report["total"] == len(cases)
+    assert report["passed"] == len(cases)
+    assert report["pass_rate"] == 100.0
+
+    table = format_results_table(report)
+    assert "PASS" in table
+    assert f"{len(cases)}/{len(cases)} passed" in table
