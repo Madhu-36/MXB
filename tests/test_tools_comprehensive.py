@@ -691,3 +691,28 @@ def test_tool_set_address_term_disallowed_phrase(context):
     res = set_address_term({"address_term": "a cab"}, context)
     assert res.success is False
     assert "invalid" in res.error.lower()
+
+
+def test_tool_recall_memories_summary_and_topic_filter(context):
+    from skills.tool_recall_memories import recall_memories
+    from core.brain import Brain
+
+    context.memory.set_fact("dog", "Bruno")
+    context.memory.add_to_app_whitelist("spotify")
+
+    res_all = recall_memories({}, context)
+    assert res_all.success is True
+    assert "1 facts" in res_all.message
+    assert "dog: Bruno" in res_all.data.get("detail", "")
+    assert "spotify" in res_all.data.get("detail", "")
+
+    res_topic = recall_memories({"topic": "dog"}, context)
+    assert res_topic.success is True
+    assert "Bruno" in res_topic.message
+
+    # Verify legacy router supports 'what do you remember?'
+    brain = Brain(memory=context.memory)
+    brain._llm_fallback_announced = True
+    res_brain = brain.process("what do you remember?")
+    assert res_brain.success is True
+    assert "1 facts" in res_brain.reply
