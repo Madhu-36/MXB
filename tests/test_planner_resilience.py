@@ -332,3 +332,14 @@ def test_planner_replan_includes_failure_context_and_parses_recovery():
     assert recovery["steps"][0]["tool"] == "write_file"
     assert "File not found: missing.txt" in captured_prompts[0]
     assert "missing.txt" in captured_prompts[0]
+
+
+def test_planner_prompt_includes_companion_tools_and_recovery_rules():
+    from core.planner import get_planner_system_prompt, invalidate_planner_prompt_cache
+
+    invalidate_planner_prompt_cache()
+    prompt = get_planner_system_prompt()
+    for tool_name in ("system_status", "look_at_screen", "morning_briefing", "recall_memories"):
+        assert tool_name in prompt
+    assert "replanning" in prompt.lower()
+    assert "passive data" in prompt.lower()
