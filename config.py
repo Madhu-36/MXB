@@ -62,9 +62,12 @@ MIN_UTTERANCE_SECONDS: float = 0.5
 WHISPER_MODEL_SIZE: str = os.environ.get("MXB_WHISPER_MODEL", "base")
 WHISPER_COMPUTE_TYPE: str = os.environ.get("MXB_WHISPER_COMPUTE", "int8")
 
-# TTS settings (pyttsx3)
+# TTS settings (pluggable backend, Windows SAPI default)
+TTS_ENGINE: str = os.environ.get("MXB_TTS_ENGINE", "sapi").lower()
+TTS_VOICE: str = os.environ.get("MXB_TTS_VOICE", "")
 TTS_RATE: int = 170
 TTS_VOLUME: float = 1.0
+TTS_STOP_KEY: str = "f10"
 SILENT_MODE: bool = False
 
 # ---------------------------------------------------------------------------
