@@ -65,6 +65,9 @@ class Memory:
             "app_whitelist": [],
             "facts": {},
             "macros": {},
+            "suggested_habits": [],
+            "declined_habits": [],
+            "habit_suggestions_muted": False,
         }
         self.load()
 
@@ -85,6 +88,9 @@ class Memory:
                             self.data["app_whitelist"] = loaded.get("app_whitelist", [])
                             self.data["facts"] = loaded.get("facts", {})
                             self.data["macros"] = loaded.get("macros", {})
+                            self.data["suggested_habits"] = loaded.get("suggested_habits", [])
+                            self.data["declined_habits"] = loaded.get("declined_habits", [])
+                            self.data["habit_suggestions_muted"] = bool(loaded.get("habit_suggestions_muted", False))
 
                             # Keep runtime config in sync with persisted values
                             config.USER_NAME = self.data["user_name"]

@@ -101,3 +101,37 @@ def test_scheduler_persists_restores_and_respects_quiet_hours(tmp_path, monkeypa
     schedule_event("reminder", delay_seconds=0.02, alert_text="Quiet test", on_fire=quiet_fired.append, store_path=rem_file)
     time.sleep(0.15)
     assert quiet_fired == []
+
+
+def test_habit_detector_suggests_once_and_respects_dont_ask_again(tmp_path):
+    import json
+    from core.habits import detect_recurring_habit, record_habit_outcome
+    from memory.store import Memory
+
+    mem = Memory(filepath=tmp_path / "mem.json")
+    log_path = tmp_path / "action_log.jsonl"
+
+    # Log same 3-step sequence around 09:xx across 3 distinct days
+    entries = []
+    for day in ("2026-12-01", "2026-12-02", "2026-12-03"):
+        entries.append({"timestamp": f"{day}T09:05:00", "action": "open_app", "details": {"app": "notepad"}})
+        entries.append({"timestamp": f"{day}T09:06:00", "action": "write_file", "details": {"bytes": 12}})
+        entries.append({"timestamp": f"{day}T09:08:00", "action": "web_search", "details": {"query": "news"}})
+
+    log_path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+
+    # 1. Should detect candidate once
+    suggestion = detect_recurring_habit(mem, log_file=log_path)
+    assert suggestion is not None
+    assert suggestion.days_count == 3
+    assert "macro" in suggestion.prompt.lower()
+
+    # 2. Recording declined outcome prevents suggesting same pattern again
+    record_habit_outcome(mem, suggestion.signature, accepted=False)
+    assert detect_recurring_habit(mem, log_file=log_path) is None
+
+    # 3. Recording "don't ask again" permanently mutes future patterns
+    record_habit_outcome(mem, "other|sig", accepted=False, mute_forever=True)
+    reloaded = Memory(filepath=tmp_path / "mem.json")
+    assert reloaded.data["habit_suggestions_muted"] is True
+    assert detect_recurring_habit(reloaded, log_file=log_path) is None
