@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import re
-import threading
-import time
 
+from core.scheduler import schedule_event
 from safety.logger import log_action
 from safety.permissions import PermissionTier
 from skills.base import SkillContext, SkillResult, register_skill
@@ -45,19 +44,13 @@ def set_timer(match: re.Match[str], context: SkillContext) -> SkillResult:
             tier=PermissionTier.SAFE_ACTION,
         )
 
-    def _countdown_worker() -> None:
-        time.sleep(seconds)
-        alert_msg = f"Timer complete for {amount} {unit}{'s' if amount != 1 else ''}."
-        print(f"\n⏰ {alert_msg}")
-        context.say(alert_msg)
-        log_action("timer_completed", {"seconds": seconds, "amount": amount, "unit": unit})
-
-    timer_thread = threading.Thread(
-        target=_countdown_worker,
-        daemon=True,
-        name=f"MXB-Timer-{amount}{unit}",
+    alert_msg = f"Timer complete for {amount} {unit}{'s' if amount != 1 else ''}."
+    schedule_event(
+        kind="timer",
+        delay_seconds=seconds,
+        alert_text=alert_msg,
+        on_fire=context.say,
     )
-    timer_thread.start()
 
     log_action("timer_scheduled", {"seconds": seconds, "amount": amount, "unit": unit})
     plural = "s" if amount != 1 else ""

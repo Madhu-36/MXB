@@ -17,6 +17,7 @@ htmlcov/
 data/*.log
 data/*.jsonl
 data/memory.json
+data/reminders.json
 
 # IDEs
 .vscode/

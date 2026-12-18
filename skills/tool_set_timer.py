@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import threading
-import time
 from typing import Any
 
+from core.scheduler import schedule_event
 from safety.logger import log_action
 from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_tool
 
@@ -47,15 +46,17 @@ def set_timer(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult
     if context.dry_run:
         return ToolResult(success=True, message=f"[Dry-Run] Would set timer for {duration} {unit}(s)")
 
-    def _worker():
-        time.sleep(total_seconds)
-        msg = f"Timer complete for {duration} {unit}{'s' if duration != 1 else ''}!"
-        if label:
-            msg = f"Timer for '{label}' is done!"
-        print(f"\n⏰ {msg}")
-        context.say(msg)
-        log_action("timer_fired", {"seconds": total_seconds, "label": label})
-
-    threading.Thread(target=_worker, daemon=True, name="MXB-Timer").start()
+    alert_msg = (
+        f"Timer for '{label}' is done!"
+        if label
+        else f"Timer complete for {duration} {unit}{'s' if duration != 1 else ''}!"
+    )
+    schedule_event(
+        kind="timer",
+        delay_seconds=total_seconds,
+        alert_text=alert_msg,
+        label=label,
+        on_fire=context.say,
+    )
     log_action("timer_set", {"seconds": total_seconds, "label": label})
     return ToolResult(success=True, message=f"Timer set for {duration} {unit}{'s' if duration != 1 else ''}.")
