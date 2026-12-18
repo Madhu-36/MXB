@@ -86,3 +86,48 @@ def test_llm_client_call_vision_formats_provider_payloads(monkeypatch):
         out_oai = oai.call_vision("sys", "describe screen", img_b64)
     assert out_oai == "Browser visible."
     assert sent_payloads[-1]["messages"][1]["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+def test_look_at_screen_gating_session_approval_and_no_disk_write(tmp_path):
+    from unittest.mock import MagicMock, patch
+    from core.validator import validate_plan
+    from memory.store import Memory
+    from skills.base import RiskTier, ToolExecutionContext
+    from skills.tool_look_at_screen import look_at_screen, reset_screen_session_permission
+
+    reset_screen_session_permission()
+    mem = Memory(filepath=tmp_path / "mem.json")
+
+    # 1. Validator puts first look_at_screen call at ASK tier
+    plan = {
+        "understood": "Read active window on screen",
+        "confidence": 0.95,
+        "steps": [{"tool": "look_at_screen", "args": {"question": "What error is on screen?"}}],
+        "reply": "Done.",
+    }
+    val1 = validate_plan(plan)
+    assert val1.is_valid is True
+    assert val1.overall_risk == RiskTier.ASK
+    assert "screenshot" in val1.ask_summary
+
+    # 2. Denial fails closed cleanly
+    ctx_deny = ToolExecutionContext(memory=mem, confirm_callback=lambda p: False)
+    res_deny = look_at_screen({"question": "What is on screen?"}, ctx_deny)
+    assert res_deny.success is False
+    assert "denied" in res_deny.error.lower()
+
+    # 3. Approval runs capture in-memory (no PNG files written in tmp_path or cwd) and grants session consent
+    ctx_ok = ToolExecutionContext(memory=mem, confirm_callback=lambda p: True)
+    fake_b64 = base64.b64encode(encode_bgra_to_png(b"\x00\xff\x00\xff" * 4, 2, 2)).decode("ascii")
+    with patch("skills.tool_look_at_screen.capture_screen_base64", return_value=fake_b64), \
+         patch("skills.tool_look_at_screen.LLMClient.call_vision", return_value="Terminal shows pytest passed."):
+        res_ok = look_at_screen({"question": "What is on screen?"}, ctx_ok)
+
+    assert res_ok.success is True
+    assert "pytest passed" in res_ok.message
+    assert list(tmp_path.glob("*.png")) == []
+
+    # 4. Subsequent validator check in same session becomes SAFE
+    val2 = validate_plan(plan)
+    assert val2.overall_risk == RiskTier.SAFE
+    reset_screen_session_permission()

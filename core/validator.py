@@ -215,6 +215,14 @@ def validate_plan(
                 errors.append(f"Step {step_num} (set_address_term): '{new_term}' is not a valid 1-2 word name phrase.")
             ask_reasons.append(f"call you '{new_term}' from now on")
 
+        if tool_name == "look_at_screen":
+            from skills.tool_look_at_screen import is_screen_capture_approved_for_session
+            if is_screen_capture_approved_for_session():
+                step_risk = RiskTier.SAFE
+            else:
+                step_risk = RiskTier.ASK
+                ask_reasons.append("take a screenshot and send it to the AI to read it")
+
         # Escalate overall risk tier
         if step_risk == RiskTier.BLOCKED:
             overall_risk = RiskTier.BLOCKED
@@ -292,4 +300,10 @@ def _format_human_step(step_num: int, tool_name: str, args: dict[str, Any]) -> s
         return f"{step_num}. Answer user question"
     if tool_name == "ask_user":
         return f"{step_num}. Ask user: \"{args.get('question', '')}\""
+    if tool_name == "look_at_screen":
+        return f"{step_num}. Inspect screen: \"{args.get('question', 'What is on screen?')}\""
+    if tool_name == "system_status":
+        return f"{step_num}. Check system status ({args.get('metric', 'all')})"
+    if tool_name == "recall_memories":
+        return f"{step_num}. Recall stored memories"
     return f"{step_num}. Run {tool_name} with {args}"
