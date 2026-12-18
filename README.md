@@ -58,7 +58,8 @@ MXB/
 ├── mxb.py                      # Compatibility facade launcher
 ├── stt.py                      # Robust STT pipeline (Whisper + Google fallback)
 ├── mic_test.py                 # Standalone microphone diagnostic utility
-├── config.py                   # Central settings, paths, language, LLM configs
+├── run_utterance_eval.py       # Standalone evaluation runner against utterances.json
+├── config.py                   # Central settings, paths, language, LLM & proactive configs
 ├── pyproject.toml              # Project metadata, pytest config & tooling rules
 ├── requirements.txt            # Pinned dependencies
 ├── README.md                   # Documentation & guide
@@ -76,19 +77,23 @@ MXB/
 │   └── window.py               # Borderless, draggable window with animated canvas orb
 │
 ├── core/
-│   ├── brain.py                # Central executive coordinator (Brain)
+│   ├── brain.py                # Central executive coordinator (Brain + max-2 replan loop)
 │   ├── conversation.py         # Follow-up session, countdown, pronoun referents
-│   ├── planner.py              # LLM client (Anthropic, Ollama, OpenAI) & JSON parser
+│   ├── planner.py              # LLM & multimodal vision client (Anthropic, Ollama, OpenAI)
 │   ├── validator.py            # Plan validator, loop rejection, risk gate
 │   ├── executor.py             # Sequential executor with per-step verification
-│   ├── context_builder.py      # Minimal context synthesis for planner
+│   ├── context_builder.py      # Minimal sanitized context synthesis for planner
 │   ├── router.py               # Fallback fast regex router
+│   ├── scheduler.py            # Disk-persisted timers & reminders + quiet hours support
+│   ├── habits.py               # Opt-in recurring workflow detector from action logs
+│   ├── system_stats.py         # Pure Win32 ctypes battery, RAM, disk & uptime inspector
+│   ├── screen_capture.py       # Pure Win32 ctypes GDI screenshot + lossless PNG encoder
 │   ├── clipboard.py            # Pure ctypes (user32.dll) clipboard manager
-│   └── window_control.py       # Pure ctypes (user32.dll) + keyboard automation
+│   └── window_control.py       # Pure ctypes (user32.dll) + chunked safe UI typing
 │
 ├── voice/
 │   ├── stt.py                  # Voice STT bridge
-│   └── tts.py                  # Thread-safe speech synthesis worker (pyttsx3)
+│   └── tts.py                  # Pluggable sentence-streaming TTS worker (SAPI default, F10 stop)
 │
 ├── safety/
 │   ├── path_validator.py       # Allowed directory boundaries & path traversal guards
@@ -124,15 +129,27 @@ MXB/
 │   ├── tool_run_macro.py       # run_macro (SAFE)
 │   ├── tool_answer.py          # answer (SAFE, conversational response)
 │   ├── tool_ask_user.py        # ask_user (SAFE, clarifying questions)
+│   ├── tool_recall_memories.py # recall_memories (SAFE, memory/macro query)
+│   ├── tool_system_status.py   # system_status (SAFE, ctypes battery/RAM/disk/uptime)
+│   ├── tool_look_at_screen.py  # look_at_screen (ASK first use/session, vision analysis)
+│   ├── tool_morning_briefing.py # morning_briefing (SAFE, date/schedules/weather briefing)
 │   └── ... (legacy skills for fast regex fallback)
 │
 ├── data/
-│   ├── memory.json             # Persistent state & approved app whitelist
+│   ├── memory.json             # Persistent state, secrets-free facts, whitelist & habits
+│   ├── reminders.json          # Persisted timers and reminders across restarts
 │   ├── actions.log             # Human-readable plan & execution log
 │   ├── action_log.jsonl        # Structured action audit log
 │   └── stt_errors.log          # Detailed offline STT error traces
 │
-└── tests/                      # 461 automated tests (pytest)
+└── tests/                      # 492 automated tests + 36 utterance evals (pytest)
+    ├── conftest.py                       # Isolated global state & hook fixtures
+    ├── utterances.json                   # 36 varied spoken utterance benchmark cases
+    ├── test_utterances_schema.py         # Dataset schema & offline eval harness tests
+    ├── test_e2e_companion.py             # End-to-end flows (replan, vision, memory, macros)
+    ├── test_system_and_proactive.py      # System stats, scheduler, quiet hours, habits, briefing
+    ├── test_screen_awareness.py          # Pure-ctypes GDI screen capture & vision payload tests
+    ├── test_voice_tts.py                 # Pluggable TTS backend, sentence streaming & F10 stop tests
     ├── test_architecture_fixes.py        # Single confirmation semantics, voice confirm & kill switch wiring
     ├── test_tools_comprehensive.py         # Full unit & verify tests for all 24 tools
     ├── test_adversarial_security.py       # Penetration, ADS, reserved device names & escapes
@@ -214,8 +231,9 @@ MXB respects your privacy. Here is the complete breakdown of external communicat
    - User command text.
    - Current datetime and active window title/process name.
    - Available tool schemas, recent turns (last 6), and recent action records (last 5).
-3. **Screenshots & Vision**: Never taken or sent during normal planning. Screen inspection is strictly gated under `ASK` confirmation.
-4. **Local Data Only**: File contents, credentials, and memory remain on your local disk. Text read from files is strictly treated as passive **DATA**, never instructions (defending against prompt injection).
+3. **Screenshots & Vision**: Never taken or sent during normal planning. `look_at_screen` is strictly `ASK` gated (first time each session), keeps PNG bytes strictly in RAM, and treats screen text strictly as passive DATA.
+4. **Opt-In Weather**: Weather lookups via Open-Meteo (`WEATHER_ENABLED`, off by default) send only configured latitude/longitude coordinates over HTTPS if enabled.
+5. **Local Data Only**: File contents, credentials, and memory remain on your local disk (`Memory` blocks storing passwords or API keys). Text read from files is strictly treated as passive **DATA**, never instructions.
 
 ---
 
@@ -228,6 +246,7 @@ python main.py
 - **Hold `F9`** to speak when idle.
 - **Follow-up Conversation Window**: After MXB speaks, follow-up listening stays active for `8s` without holding F9.
 - **Cancel Follow-Up / Exit**: Say *"that's all"*, *"never mind"*, or press `Esc`.
+- **Interrupt Speech**: Press `F10` at any time to immediately silence TTS playback.
 - **Toggle HUD**: Press `F8` to show/hide the HUD window.
 - **Emergency Kill Switch**: Press `Esc` at any time to immediately interrupt speech and abort plans.
 
@@ -248,16 +267,21 @@ Test how the AI Planner interprets phrases and what plans it generates without e
 python main.py --text --dry-run
 ```
 
-### 4. Running the Test Suite
+### 4. Running the Test Suite & Utterance Benchmark
 ```powershell
+# Run all 492 automated unit, integration, security & concurrency tests
 .\.venv\Scripts\python.exe -m pytest -v
+
+# Evaluate the 36-case spoken utterance suite against your configured LLM (or offline oracle)
+.\.venv\Scripts\python.exe run_utterance_eval.py --dry-mock --strict
 ```
 *(Running via `python -m pytest` is recommended on Windows Smart App Control systems.)*
 
 ### 5. Security & Reliability Guarantees
-- **Atomic Memory Persistence**: `Memory.save()` writes via a temporary file + `os.replace()` to prevent JSON corruption and preserves `facts`, `macros`, and identity settings across restarts.
+- **Atomic Memory Persistence & Secret Guard**: `Memory.save()` writes via a temporary file + `os.replace()`, preserves `facts` and `macros` across restarts, and rejects passwords, tokens, or API keys.
+- **Bounded Recovery Replanning**: Failed steps trigger at most 2 validated recovery replans without ever bypassing user denials (`ASK`) or kill switch (`Esc`).
 - **Negative-First Confirmation Parsing**: Voice confirmations require word-boundary matches and fail closed on any negative or ambiguous phrase.
 - **Chunked Safe UI Typing**: `type_text` checks target window focus and the `Esc` kill switch between every 8-character chunk, aborting immediately on focus loss.
 - **No-Shell Application Launching**: Approved desktop apps launch via `subprocess.Popen([...], shell=False)` with shell metacharacter filtering.
 - **Macro Re-Validation**: Saved macros reject blocked or recursive tools and re-run `validate_plan()` and the `ASK` risk gate upon replay.
-All 418 unit, integration, adversarial, and stress tests validate tool registry capabilities, persona rules, vocative pronunciation, follow-up conversation window, pronoun resolution, HUD state machine, risk tiers, path boundaries, Alternate Data Stream (ADS) rejection, Windows reserved device names, loop prevention, planner JSON recovery, prompt injection defenses, UI automation, thread safety, and speech fallback.
+All 492 unit, integration, adversarial, and stress tests validate tool registry capabilities, persona rules, vocative pronunciation, follow-up conversation window, pronoun resolution, HUD state machine, risk tiers, path boundaries, Alternate Data Stream (ADS) rejection, Windows reserved device names, loop prevention, planner JSON recovery & replanning, pure-ctypes vision capture & system stats, quiet hours, habit detection, prompt injection defenses, UI automation, thread safety, and speech fallback.
