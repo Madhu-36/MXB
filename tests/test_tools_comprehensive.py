@@ -664,6 +664,57 @@ def test_tool_forget_non_existent(context):
     assert "no memory found" in res.message.lower()
 
 
+def test_tool_forget_empty_and_invalid_scope(context):
+    empty_res = forget({"key": "   "}, context)
+    assert empty_res.success is False
+    assert "empty" in empty_res.error.lower()
+
+    bad_scope = forget({"key": "anything", "scope": "invalid_bucket"}, context)
+    assert bad_scope.success is False
+    assert "invalid scope" in bad_scope.error.lower()
+
+
+def test_tool_forget_macros_folders_and_apps_by_scope(context):
+    save_macro({"name": "Standup", "steps": [{"tool": "get_datetime", "args": {}}]}, context)
+    context.memory.set_favourite_folder("notes", r"C:\Temp\Notes")
+    context.memory.add_to_app_whitelist("chrome")
+    context.memory.set_fact("chrome", "preferred browser")
+
+    # Scoped removal must only delete from the targeted bucket
+    res_app = forget({"key": "chrome", "scope": "app"}, context)
+    assert res_app.success is True
+    assert "chrome" not in context.memory.get_app_whitelist()
+    assert context.memory.data["facts"]["chrome"] == "preferred browser"
+
+    res_macro = forget({"key": "standup", "scope": "macro"}, context)
+    assert res_macro.success is True
+    assert "standup" not in context.memory.data["macros"]
+
+    res_folder = forget({"key": "notes", "scope": "folder"}, context)
+    assert res_folder.success is True
+    assert "notes" not in context.memory.data["favourite_folders"]
+
+    # Default scope="all" clears remaining fact
+    res_all = forget({"key": "chrome"}, context)
+    assert res_all.success is True
+    assert "chrome" not in context.memory.data["facts"]
+
+
+def test_legacy_forget_skill_routes_to_forget(context):
+    import re
+    from skills.base import SkillContext
+    from skills.tool_forget import handle_forget_skill
+
+    context.memory.set_fact("coffee", "black")
+    m = re.match(r"^(?:please\s+)?forget(?:\s+(?:that|about))?\s+(.+)$", "forget about coffee.", re.I)
+    assert m is not None
+    sctx = SkillContext(memory=context.memory)
+    sres = handle_forget_skill(m, sctx)
+    assert sres.success is True
+    assert "forgot 'coffee'" in sres.reply.lower()
+    assert "coffee" not in context.memory.data["facts"]
+
+
 def test_tool_save_and_run_macro(context):
     macro_steps = [
         {"tool": "open_app", "args": {"app_name": "notepad"}},
