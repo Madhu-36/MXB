@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
 import urllib.parse
 import webbrowser
 from typing import Any
 
 from safety.logger import log_action
 from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_tool
+
+MAX_SEARCH_QUERY_CHARS = 500
 
 
 @register_tool(
@@ -23,13 +26,20 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
     risk_tier=RiskTier.SAFE,
 )
 def web_search(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    query = args.get("query", "").strip()
+    raw_query = str(args.get("query") or "")
+    query = re.sub(r"[\x00-\x1f\x7f]+", " ", raw_query).strip()
     if not query:
         return ToolResult(success=False, error="Search query is required.")
+    if len(query) > MAX_SEARCH_QUERY_CHARS:
+        return ToolResult(
+            success=False,
+            error="Search query is too long",
+            message=f"Search query exceeds {MAX_SEARCH_QUERY_CHARS} characters.",
+        )
 
     url = f"https://www.google.com/search?q={urllib.parse.quote_plus(query)}"
     if context.dry_run:
-        return ToolResult(success=True, message=f"[Dry-Run] Would search web for '{query}'")
+        return ToolResult(success=True, output=url, message=f"[Dry-Run] Would search web for '{query}'")
 
     try:
         webbrowser.open(url)

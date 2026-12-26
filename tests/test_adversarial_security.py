@@ -360,3 +360,49 @@ def test_context_builder_sanitizes_malicious_window_titles_and_control_chars(mem
     assert len(ctx["active_window"]) <= 123
     assert ctx["active_process"] == "chrome.exe"
     assert "morning_flow" in ctx["user_preferences"]["saved_macros"]
+
+
+@pytest.mark.parametrize("bad_url", [
+    "",
+    "javascript:alert(1)",
+    "file:///C:/Windows/win.ini",
+    "ms-msdt:/id PCWDiagnostic",
+    "http://",
+    "https:///nohost",
+    "http://:8080/path",
+    "https://example.com/evil\nHost: attacker",
+    "https://example.com/has space",
+    "https://example.com/" + ("a" * 2100),
+])
+def test_open_url_rejects_unsafe_or_malformed_urls(memory, bad_url):
+    from unittest.mock import patch
+    from skills.base import ToolExecutionContext
+    from skills.tool_open_url import open_url
+
+    ctx = ToolExecutionContext(memory=memory, dry_run=False)
+    with patch("webbrowser.open") as mock_open:
+        res = open_url({"url": bad_url}, ctx)
+        assert res.success is False
+        mock_open.assert_not_called()
+
+
+def test_open_url_and_web_search_sanitize_and_allow_valid_https(memory):
+    from unittest.mock import patch
+    from skills.base import ToolExecutionContext
+    from skills.tool_open_url import open_url
+    from skills.tool_web_search import web_search
+
+    ctx = ToolExecutionContext(memory=memory, dry_run=True)
+    ok_url = open_url({"url": "HTTPS://example.com/docs"}, ctx)
+    assert ok_url.success is True
+
+    long_q = web_search({"query": "x" * 600}, ctx)
+    assert long_q.success is False
+    assert "too long" in long_q.error.lower()
+
+    with patch("webbrowser.open") as mock_open:
+        live_ctx = ToolExecutionContext(memory=memory, dry_run=False)
+        clean_q = web_search({"query": "python\n\r3.14"}, live_ctx)
+        assert clean_q.success is True
+        mock_open.assert_called_once()
+        assert "python+3.14" in clean_q.output
