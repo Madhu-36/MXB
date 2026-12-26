@@ -914,3 +914,33 @@ def test_tool_system_status_all_and_specific_metrics(context):
     res_legacy = brain.process("battery status")
     assert res_legacy.success is True
     assert "battery" in res_legacy.reply.lower()
+
+
+def test_read_only_tools_validation_and_unavailable_metrics(context):
+    from skills.tool_system_status import system_status
+    from skills.tool_get_datetime import get_datetime
+
+    bad_metric = system_status({"metric": "gpu"}, context)
+    assert bad_metric.success is False
+    assert "unsupported metric" in bad_metric.error.lower()
+
+    # Graceful handling if Windows memory/disk metrics return None
+    with patch("skills.tool_system_status.get_memory_status", return_value={"percent_used": None, "available_gb": None, "total_gb": None}), \
+         patch("skills.tool_system_status.get_disk_status", return_value={"free_gb": None, "total_gb": None, "path": "C:\\"}):
+        mem_res = system_status({"metric": "memory"}, context)
+        assert mem_res.success is True
+        assert "unavailable" in mem_res.message.lower()
+        assert "none" not in mem_res.message.lower()
+
+        disk_res = system_status({"metric": "disk"}, context)
+        assert disk_res.success is True
+        assert "unavailable" in disk_res.message.lower()
+        assert "none" not in disk_res.message.lower()
+
+    # Blank answer/ask_user fail safely; None query_type falls back cleanly to date
+    context.dry_run = True
+    assert answer({"text": "   "}, context).success is False
+    assert ask_user({"question": None}, context).success is False
+    assert get_datetime({"query_type": None}, context).success is True
+    ans_dry = answer({"text": "42"}, context)
+    assert ans_dry.success is True and ans_dry.data.get("dry_run") is True

@@ -15,10 +15,12 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
     risk_tier=RiskTier.SAFE,
 )
 def clipboard_get(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    text = get_clipboard_text()
+    text = get_clipboard_text() or ""
     truncated = text[:500]
+    data = {"dry_run": True} if context.dry_run else {}
     return ToolResult(
         success=True,
         output=text,
         message=f"Clipboard text ({len(text)} chars): '{truncated}'" if text else "Clipboard is empty.",
+        data=data,
     )

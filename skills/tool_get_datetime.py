@@ -40,7 +40,9 @@ WEEKDAY_ABBREVS: dict[str, str] = {
     risk_tier=RiskTier.SAFE,
 )
 def get_datetime(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    query_type = args.get("query_type", "date").lower()
+    raw_type = str(args.get("query_type") or "date").strip().lower()
+    alias_map = {"today": "date", "now": "time"}
+    query_type = alias_map.get(raw_type, raw_type)
     now = datetime.datetime.now()
 
     if query_type == "time":

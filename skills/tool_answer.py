@@ -30,12 +30,21 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
     risk_tier=RiskTier.SAFE,
 )
 def answer(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    text = args.get("text", "").strip()
-    detail = args.get("detail", "").strip()
+    text = str(args.get("text") or "").strip()
+    detail = str(args.get("detail") or "").strip()
+
+    if not text:
+        return ToolResult(
+            success=False,
+            error="Answer text is required.",
+            message="I don't have an answer ready for that.",
+        )
 
     data: dict[str, Any] = {}
     if detail:
         data["detail"] = detail
+    if context.dry_run:
+        data["dry_run"] = True
 
     return ToolResult(
         success=True,

@@ -20,5 +20,12 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
     risk_tier=RiskTier.SAFE,
 )
 def ask_user(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    question = args.get("question", "").strip()
-    return ToolResult(success=True, output=question, message=question)
+    question = str(args.get("question") or "").strip()
+    if not question:
+        return ToolResult(
+            success=False,
+            error="Clarifying question is empty.",
+            message="Could you clarify what you would like me to do?",
+        )
+    data = {"dry_run": True} if context.dry_run else {}
+    return ToolResult(success=True, output=question, message=question, data=data)
