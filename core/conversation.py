@@ -75,22 +75,40 @@ class ConversationSession:
                 self.hud.set_state(HUDState.IDLE)
 
 
+def _format_duration_label(amount: Any, unit: str) -> str:
+    """Format duration cleanly without pluralizing singular units or doubling 's'."""
+    base_unit = str(unit or "minute").strip().lower().rstrip("s") or "minute"
+    try:
+        is_singular = float(amount) == 1.0
+    except (TypeError, ValueError):
+        is_singular = False
+    suffix = base_unit if is_singular else f"{base_unit}s"
+    return f"{amount} {suffix}"
+
+
 def extract_referents_from_actions(recent_actions: list[dict[str, Any]]) -> dict[str, Any]:
     """Extract explicit entity targets from recent actions to aid pronoun and follow-up resolution.
 
     Identifies:
       - 'last_file': Most recent file written, read, or modified.
       - 'last_app': Most recent application opened, focused, or typed into.
+      - 'last_text': Most recent text written, typed, or copied.
       - 'last_duration': Most recent timer or reminder duration.
-      - 'last_note_content': Text written or typed.
+      - 'last_url': Most recent web URL opened.
+      - 'last_folder': Most recent directory listed.
+      - 'last_timer_label': Most recent timer or reminder label.
+      - 'last_window': Most recent window title focused.
     """
     referents: dict[str, Any] = {}
     if not recent_actions:
         return referents
 
     for act in reversed(recent_actions):
-        tool = act.get("tool", "")
-        args = act.get("args", {})
+        if not isinstance(act, dict):
+            continue
+        args = act.get("args") or {}
+        if not isinstance(args, dict):
+            continue
 
         # File targets
         if not referents.get("last_file"):
@@ -108,6 +126,10 @@ def extract_referents_from_actions(recent_actions: list[dict[str, Any]]) -> dict
             elif "expected_app" in args:
                 referents["last_app"] = args["expected_app"]
 
+        # Window targets
+        if not referents.get("last_window") and "window_title" in args:
+            referents["last_window"] = args["window_title"]
+
         # Text/Content targets
         if not referents.get("last_text"):
             if "content" in args:
@@ -115,14 +137,27 @@ def extract_referents_from_actions(recent_actions: list[dict[str, Any]]) -> dict
             elif "text" in args:
                 referents["last_text"] = args["text"]
 
+        # URL / folder / timer label targets
+        if not referents.get("last_url") and "url" in args:
+            referents["last_url"] = args["url"]
+
+        if not referents.get("last_folder") and "dirpath" in args and str(args["dirpath"]).strip():
+            referents["last_folder"] = args["dirpath"]
+
+        if not referents.get("last_timer_label"):
+            if "label" in args and str(args["label"]).strip():
+                referents["last_timer_label"] = args["label"]
+            elif "message" in args and act.get("tool") in ("set_timer", "set_reminder") and str(args["message"]).strip():
+                referents["last_timer_label"] = args["message"]
+
         # Duration/Time targets
         if not referents.get("last_duration"):
             if "seconds" in args:
-                referents["last_duration"] = f"{args['seconds']} seconds"
+                referents["last_duration"] = _format_duration_label(args["seconds"], "second")
             elif "minutes" in args:
-                referents["last_duration"] = f"{args['minutes']} minutes"
+                referents["last_duration"] = _format_duration_label(args["minutes"], "minute")
             elif "duration" in args:
                 unit = args.get("unit", "minute")
-                referents["last_duration"] = f"{args['duration']} {unit}s"
+                referents["last_duration"] = _format_duration_label(args["duration"], unit)
 
     return referents

@@ -198,6 +198,25 @@ def test_extract_referents_from_timer_duration():
     assert refs.get("last_duration") == "10 minutes"
 
 
+def test_extract_referents_url_folder_window_and_singular_plural_durations():
+    actions = [
+        {"tool": "list_dir", "args": {"dirpath": "Desktop"}},
+        {"tool": "open_url", "args": {"url": "https://example.com"}},
+        {"tool": "focus_window", "args": {"window_title": "Notepad"}},
+        {"tool": "set_timer", "args": {"duration": 1, "unit": "minute", "label": "Tea"}},
+    ]
+    refs = extract_referents_from_actions(actions)
+    assert refs.get("last_folder") == "Desktop"
+    assert refs.get("last_url") == "https://example.com"
+    assert refs.get("last_window") == "Notepad"
+    assert refs.get("last_timer_label") == "Tea"
+    assert refs.get("last_duration") == "1 minute"
+
+    refs_plural = extract_referents_from_actions([{"tool": "set_timer", "args": {"duration": 5, "unit": "minutes"}}])
+    assert refs_plural.get("last_duration") == "5 minutes"
+    assert extract_referents_from_actions([{"tool": "broken", "args": None}]) == {}
+
+
 # ---------------------------------------------------------------------------
 # 4. Audio Pipeline & STT Error Logging
 # ---------------------------------------------------------------------------
