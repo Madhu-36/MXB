@@ -42,8 +42,37 @@ ALLOWED_ROOTS: list[Path] = [
 # Voice & Audio Settings
 # ---------------------------------------------------------------------------
 
+def parse_input_device(raw: int | str | None) -> int | str | None:
+    """Validate and normalize INPUT_DEVICE (None, non-negative int index, or device name)."""
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise ValueError("INPUT_DEVICE cannot be a boolean.")
+    if isinstance(raw, int):
+        if raw < 0:
+            raise ValueError("INPUT_DEVICE index cannot be negative.")
+        return raw
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text.lstrip("+-").isdigit():
+        idx = int(text)
+        if idx < 0:
+            raise ValueError("INPUT_DEVICE index cannot be negative.")
+        return idx
+    return text
+
+
+def _safe_env_input_device() -> int | str | None:
+    raw = os.environ.get("MXB_INPUT_DEVICE")
+    try:
+        return parse_input_device(raw)
+    except ValueError:
+        return None
+
+
 # Audio input device index or name (None = system default microphone)
-INPUT_DEVICE: int | str | None = None
+INPUT_DEVICE: int | str | None = _safe_env_input_device()
 
 # STT Engine: "auto" (faster-whisper with Google fallback), "offline", or "google"
 STT_ENGINE: str = os.environ.get("MXB_STT_ENGINE", "auto")

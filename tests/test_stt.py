@@ -72,3 +72,32 @@ def test_stt_prints_notice_once_with_accurate_reason_and_sanitizes_nan(monkeypat
     assert "No module named 'requests'" in out
     assert "WinError 4551" not in out
     stt.reset_stt_state()
+
+
+def test_parse_input_device_and_mic_test_cli():
+    import config
+    import mic_test
+
+    assert config.parse_input_device(None) is None
+    assert config.parse_input_device("   ") is None
+    assert config.parse_input_device("2") == 2
+    assert config.parse_input_device(0) == 0
+    assert config.parse_input_device("USB Microphone") == "USB Microphone"
+
+    with pytest.raises(ValueError, match="negative"):
+        config.parse_input_device("-1")
+    with pytest.raises(ValueError, match="boolean"):
+        config.parse_input_device(True)
+
+    args_list = mic_test.parse_args(["--list"])
+    assert args_list.list is True
+
+    args_custom = mic_test.parse_args(["--duration", "60", "--device", "1"])
+    assert args_custom.duration == mic_test.MAX_TEST_DURATION_SEC
+    assert args_custom.device == 1
+
+    with patch("mic_test.list_audio_devices") as mock_list, \
+         patch("mic_test.record_and_test") as mock_rec:
+        mic_test.main(["--list"])
+        mock_list.assert_called_once()
+        mock_rec.assert_not_called()
