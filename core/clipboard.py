@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
-import time
+from time import sleep as _sleep
 
 _USER32 = ctypes.windll.user32
 _KERNEL32 = ctypes.windll.kernel32
@@ -42,7 +42,7 @@ def _open_clipboard_with_retry(retries: int = 5, delay: float = 0.02) -> bool:
         if _USER32.OpenClipboard(None):
             return True
         if idx < attempts - 1:
-            time.sleep(delay)
+            _sleep(delay)
     return False
 
 

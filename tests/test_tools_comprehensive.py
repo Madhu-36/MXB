@@ -664,7 +664,7 @@ def test_clipboard_retries_transient_lock_and_frees_on_failure():
     with patch.object(cb, "_USER32", mock_user32), \
          patch.object(cb, "_KERNEL32", mock_kernel32), \
          patch("core.clipboard.ctypes.memmove"), \
-         patch("core.clipboard.time.sleep") as mock_sleep:
+         patch("core.clipboard._sleep") as mock_sleep:
         ok = cb.set_clipboard_text("hello")
         assert ok is False
         assert mock_user32.OpenClipboard.call_count == 3
