@@ -225,6 +225,40 @@ def test_tool_list_dir_outside_allowed_roots(context):
     assert "outside allowed" in res.error.lower()
 
 
+def test_tool_list_dir_defaults_to_default_save_dir_and_sorts(context, tmp_path, monkeypatch):
+    import config
+
+    monkeypatch.setattr(config, "DEFAULT_SAVE_DIR", tmp_path)
+    monkeypatch.setattr(config, "ALLOWED_ROOTS", list(config.ALLOWED_ROOTS) + [tmp_path])
+    context.memory.data["favourite_folders"] = {}
+
+    (tmp_path / "zebra.txt").write_text("z")
+    (tmp_path / "alpha.txt").write_text("a")
+    (tmp_path / "BetaDir").mkdir()
+
+    res = list_dir({}, context)
+    assert res.success is True
+    assert res.output == ["[DIR] BetaDir", "[FILE] alpha.txt", "[FILE] zebra.txt"]
+
+
+def test_tool_list_dir_caps_display_with_more_notice(context, tmp_path):
+    for i in range(35):
+        (tmp_path / f"item_{i:02d}.txt").write_text("x")
+
+    res = list_dir({"dirpath": str(tmp_path)}, context)
+    assert res.success is True
+    assert len(res.output) == 35
+    assert "35 items" in res.message
+    assert "...and 5 more items." in res.message
+
+
+def test_tool_list_dir_permission_error(context, tmp_path):
+    with patch("pathlib.Path.iterdir", side_effect=PermissionError("locked")):
+        res = list_dir({"dirpath": str(tmp_path)}, context)
+        assert res.success is False
+        assert "permission denied" in res.error.lower()
+
+
 def test_tool_delete_file_success(context, tmp_path):
     target = tmp_path / "to_delete.txt"
     target.write_text("garbage")
