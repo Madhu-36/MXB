@@ -12,34 +12,26 @@ from core.window_control import (
     type_safely_into_foreground,
 )
 from safety.logger import log_action
-from safety.path_validator import validate_and_resolve_path
+from safety.path_validator import resolve_folder_alias, validate_and_resolve_path
 from safety.permissions import PermissionTier
 from skills.base import SkillContext, SkillResult, register_skill
 
 
 def _resolve_save_path(filename: str, folder_name: str | None, context: SkillContext) -> tuple[Path | None, str]:
     """Resolve destination folder and filename into a validated Path object."""
-    clean_fn = filename.strip()
+    clean_fn = re.sub(r"[\x00-\x1f\x7f]+", "", filename).strip()
+    if not clean_fn:
+        return None, "Filename is empty."
     if not clean_fn.endswith(".txt") and "." not in clean_fn:
         clean_fn += ".txt"
 
-    save_dir = config.DEFAULT_SAVE_DIR
-    if folder_name:
-        clean_folder = folder_name.strip().lower()
-        fav = context.memory.get_favourite_folder(clean_folder)
-        if fav:
-            save_dir = Path(fav)
-        elif clean_folder in ("documents", "doc", "docs"):
-            save_dir = Path.home() / "Documents"
-        elif clean_folder in ("desktop", "desk"):
-            save_dir = Path.home() / "Desktop"
-        elif clean_folder in ("downloads", "download"):
-            save_dir = Path.home() / "Downloads"
+    custom_folders = context.memory.data.get("favourite_folders")
+    save_dir = resolve_folder_alias(folder_name, custom_folders=custom_folders)
 
     candidate = Path(clean_fn) if Path(clean_fn).is_absolute() else save_dir / clean_fn
     valid, resolved, err = validate_and_resolve_path(
         str(candidate),
-        custom_folders=context.memory.data.get("favourite_folders"),
+        custom_folders=custom_folders,
     )
     if not valid or not resolved:
         return None, err

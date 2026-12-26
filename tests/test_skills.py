@@ -110,3 +110,30 @@ def test_show_help(context):
     res = show_help(match, context)
     assert res.success is True
     assert "Here's what I can do:" in res.reply
+
+
+def test_folder_alias_resolution_and_web_sanitization(context, tmp_path, monkeypatch):
+    from safety.path_validator import resolve_folder_alias
+
+    monkeypatch.setattr(config, "DEFAULT_SAVE_DIR", tmp_path)
+    context.memory.set_favourite_folder("work", str(tmp_path / "Work"))
+
+    assert resolve_folder_alias("documents") == tmp_path
+    assert resolve_folder_alias("Desktop") == Path.home() / "Desktop"
+    assert resolve_folder_alias("downloads") == Path.home() / "Downloads"
+    assert resolve_folder_alias("pictures") == Path.home() / "Pictures"
+    assert resolve_folder_alias("work", context.memory.data.get("favourite_folders")) == tmp_path / "Work"
+
+    # Web search sanitizes control characters and rejects empty/oversized queries
+    with patch("webbrowser.open") as mock_open:
+        m_ctrl = re.match(r"^(?:search|google|look up|find)\s+(?:for\s+)?(.+)$", "search for clean\x00\tquery", re.I)
+        assert m_ctrl is not None
+        res_ok = web_search(m_ctrl, context)
+        assert res_ok.success is True
+        assert res_ok.data["query"] == "clean query"
+        mock_open.assert_called_once()
+
+        m_long = re.match(r"^(?:search|google|look up|find)\s+(?:for\s+)?(.+)$", "search for " + ("q" * 600), re.I)
+        res_long = web_search(m_long, context)
+        assert res_long.success is False
+        assert mock_open.call_count == 1

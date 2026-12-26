@@ -10,6 +10,8 @@ from safety.logger import log_action
 from safety.permissions import PermissionTier
 from skills.base import SkillContext, SkillResult, register_skill
 
+MAX_SEARCH_QUERY_CHARS = 500
+
 
 @register_skill(
     patterns=[
@@ -21,7 +23,20 @@ from skills.base import SkillContext, SkillResult, register_skill
 )
 def web_search(match: re.Match[str], context: SkillContext) -> SkillResult:
     """Open a web search query in the user's default browser."""
-    query = match.group(1).strip()
+    raw_query = match.group(1) or ""
+    query = re.sub(r"[\x00-\x1f\x7f]+", " ", raw_query).strip()
+    if not query:
+        return SkillResult(
+            reply="Please provide something to search for.",
+            success=False,
+            tier=PermissionTier.READ_ONLY,
+        )
+    if len(query) > MAX_SEARCH_QUERY_CHARS:
+        return SkillResult(
+            reply=f"Search query exceeds {MAX_SEARCH_QUERY_CHARS} characters.",
+            success=False,
+            tier=PermissionTier.READ_ONLY,
+        )
     encoded = urllib.parse.quote_plus(query)
     url = f"https://www.google.com/search?q={encoded}"
 

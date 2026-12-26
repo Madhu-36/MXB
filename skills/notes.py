@@ -7,7 +7,7 @@ from pathlib import Path
 
 import config
 from safety.logger import log_action
-from safety.path_validator import validate_and_resolve_path
+from safety.path_validator import resolve_folder_alias, validate_and_resolve_path
 from safety.permissions import PermissionTier
 from skills.base import SkillContext, SkillResult, register_skill
 
@@ -23,21 +23,20 @@ from skills.base import SkillContext, SkillResult, register_skill
 )
 def write_note(match: re.Match[str], context: SkillContext) -> SkillResult:
     """Save content to a text file in Documents or a target folder."""
-    filename = match.group(1).strip()
+    filename = re.sub(r"[\x00-\x1f\x7f]+", "", match.group(1)).strip()
     folder_spec = match.group(2)
     content = match.group(3).strip()
 
-    # Determine destination folder (support memory favourite_folders)
-    save_dir = config.DEFAULT_SAVE_DIR
-    if folder_spec:
-        clean_spec = folder_spec.strip().lower()
-        fav_folder = context.memory.get_favourite_folder(clean_spec)
-        if fav_folder:
-            save_dir = Path(fav_folder)
-        elif clean_spec in ("documents", "doc", "docs"):
-            save_dir = config.DEFAULT_SAVE_DIR
-        elif clean_spec in ("desktop", "desk"):
-            save_dir = Path.home() / "Desktop"
+    if not filename:
+        return SkillResult(
+            reply="Cannot save note safely: filename is empty.",
+            success=False,
+            tier=PermissionTier.SAFE_ACTION,
+        )
+
+    # Determine destination folder (supports Documents, Desktop, Downloads, Pictures, and memory aliases)
+    custom_folders = context.memory.data.get("favourite_folders")
+    save_dir = resolve_folder_alias(folder_spec, custom_folders=custom_folders)
 
     if not filename.endswith(".txt") and "." not in filename:
         filename += ".txt"

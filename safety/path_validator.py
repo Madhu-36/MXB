@@ -40,6 +40,38 @@ def get_allowed_roots(custom_folders: dict[str, str] | None = None) -> list[Path
     return roots
 
 
+def resolve_folder_alias(
+    folder_spec: str | None,
+    custom_folders: dict[str, str] | None = None,
+) -> Path:
+    """Resolve spoken folder labels (Documents, Desktop, Downloads, Pictures, custom aliases) to a Path."""
+    default = Path(config.DEFAULT_SAVE_DIR)
+    if not folder_spec or not str(folder_spec).strip():
+        return default
+
+    clean = str(folder_spec).strip().lower()
+    if custom_folders:
+        for k, v in custom_folders.items():
+            if str(k).strip().lower() == clean and v:
+                return Path(v)
+
+    home = Path.home()
+    aliases = {
+        "documents": default,
+        "doc": default,
+        "docs": default,
+        "desktop": home / "Desktop",
+        "desk": home / "Desktop",
+        "downloads": home / "Downloads",
+        "download": home / "Downloads",
+        "pictures": home / "Pictures",
+        "picture": home / "Pictures",
+        "pics": home / "Pictures",
+        "photos": home / "Pictures",
+    }
+    return aliases.get(clean, default)
+
+
 def validate_and_resolve_path(
     path_str: str,
     custom_folders: dict[str, str] | None = None,
