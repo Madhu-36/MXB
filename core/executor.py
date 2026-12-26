@@ -32,19 +32,11 @@ class PlanExecutionResult:
 
 def _log_action_record(record: dict[str, Any]) -> None:
     """Log plan and tool execution records to data/actions.log and action_log.jsonl."""
-    record["timestamp"] = datetime.datetime.now().isoformat()
-    line = json.dumps(record, ensure_ascii=False) + "\n"
+    from safety.logger import append_jsonl
 
-    # Append to data/actions.log
-    try:
-        config.ACTIONS_LOG.parent.mkdir(parents=True, exist_ok=True)
-        with open(config.ACTIONS_LOG, "a", encoding="utf-8") as f:
-            f.write(line)
-    except OSError as err:
-        print(f"[LOG ERROR] Could not write to {config.ACTIONS_LOG}: {err}")
-
-    # Also log to central action logger
-    log_action("plan_execution", record)
+    payload = {**record, "timestamp": datetime.datetime.now().isoformat()}
+    append_jsonl(config.ACTIONS_LOG, payload)
+    log_action("plan_execution", payload)
 
 
 def execute_plan(

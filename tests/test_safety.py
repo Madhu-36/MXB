@@ -100,3 +100,46 @@ def test_launch_executable_rejects_shell_injection_and_uses_no_shell():
         args, kwargs = mock_popen.call_args
         assert args[0] == [r"C:\Program Files\App\app.exe"]
         assert kwargs.get("shell") is False
+
+
+def test_logger_handles_non_json_types_and_redacts_bulky_payloads(tmp_path, monkeypatch):
+    from safety.logger import append_jsonl
+
+    test_log = tmp_path / "action_log.jsonl"
+    monkeypatch.setattr(config, "LOG_FILE", test_log)
+
+    huge_text = "Z" * 1000
+    log_action("write_event", {"path": Path("C:/Users/Test/doc.txt"), "tags": {"a"}, "content": huge_text})
+    assert test_log.exists()
+
+    entry = json.loads(test_log.read_text(encoding="utf-8").strip())
+    assert "doc.txt" in entry["details"]["path"]
+    assert "[truncated 1000 chars]" in entry["details"]["content"]
+    assert len(entry["details"]["content"]) < 300
+
+    # Check rotation when exceeding max_bytes
+    rot_log = tmp_path / "rotate.jsonl"
+    append_jsonl(rot_log, {"msg": "first"}, max_bytes=10)
+    append_jsonl(rot_log, {"msg": "second"}, max_bytes=10)
+    backup = tmp_path / "rotate.jsonl.1"
+    assert backup.exists()
+    assert "first" in backup.read_text(encoding="utf-8")
+    assert "second" in rot_log.read_text(encoding="utf-8")
+
+
+def test_executor_log_action_record_redacts_and_handles_paths(tmp_path, monkeypatch):
+    from core.executor import _log_action_record
+
+    actions_log = tmp_path / "actions.log"
+    central_log = tmp_path / "action_log.jsonl"
+    monkeypatch.setattr(config, "ACTIONS_LOG", actions_log)
+    monkeypatch.setattr(config, "LOG_FILE", central_log)
+
+    orig = {"plan": "save note", "text": "N" * 800, "path": Path(tmp_path / "note.txt")}
+    _log_action_record(orig)
+
+    # Caller dict must not be mutated with truncated strings
+    assert orig["text"] == "N" * 800
+    line = json.loads(actions_log.read_text(encoding="utf-8").strip())
+    assert "[truncated 800 chars]" in line["text"]
+    assert "note.txt" in line["path"]
