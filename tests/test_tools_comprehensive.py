@@ -588,6 +588,23 @@ def test_tool_focus_window_not_found(context):
         assert "not found" in res.error.lower()
 
 
+def test_focus_window_ranks_exact_and_app_titles_first_and_verifies(context):
+    from skills.tool_focus_window import verify_focus_window
+    import core.window_control as wc
+
+    # Verify blank/failed results never pass verify_focus_window
+    failed = focus_window({"window_title": "   "}, context)
+    assert failed.success is False
+    assert verify_focus_window({"window_title": "   "}, failed, context) is False
+
+    # Verify ranking logic prefers suffix/exact over incidental substring
+    assert wc._window_match_rank("Notepad", "notepad") == 0
+    assert wc._window_match_rank("Untitled - Notepad", "notepad") == 1
+    assert wc._window_match_rank("Notepad docs in Chrome", "notepad") == 2
+    assert wc._window_match_rank("my_notepad_backup.py - Code", "notepad") == 3
+    assert wc.find_windows_matching("   ") == []
+
+
 def test_tool_get_active_window(context):
     with patch("skills.tool_get_active_window.get_foreground_window_title", return_value="Untitled - Notepad"), \
          patch("skills.tool_get_active_window.get_foreground_window_process_name", return_value="notepad.exe"):

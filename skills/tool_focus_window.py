@@ -10,7 +10,13 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
 
 
 def verify_focus_window(args: dict[str, Any], result: ToolResult, context: ToolExecutionContext) -> bool:
-    target = args.get("window_title", "").strip().lower()
+    if not result.success:
+        return False
+    if context.dry_run:
+        return True
+    target = str(args.get("window_title") or "").strip().lower()
+    if not target:
+        return False
     time.sleep(0.15)
     return target in get_foreground_window_title().lower()
 
@@ -40,7 +46,7 @@ def focus_window(args: dict[str, Any], context: ToolExecutionContext) -> ToolRes
     if not matches:
         return ToolResult(success=False, message=f"No open window found matching '{target}'.", error="Window not found")
 
-    brought = bring_window_to_front(matches[0])
-    if brought:
-        return ToolResult(success=True, output=matches[0], message=f"Brought '{target}' window to foreground.")
+    for hwnd in matches[:3]:
+        if bring_window_to_front(hwnd):
+            return ToolResult(success=True, output=hwnd, message=f"Brought '{target}' window to foreground.")
     return ToolResult(success=False, message=f"Could not focus '{target}' window.", error="Focus failed")

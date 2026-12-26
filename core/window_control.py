@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -72,32 +73,58 @@ def get_foreground_window_info() -> dict[str, str]:
     }
 
 
+def _window_match_rank(title: str, query: str) -> int:
+    """Rank title relevance: 0=exact, 1=app title segment, 2=word, 3=substring."""
+    lower = title.strip().lower()
+    if lower == query:
+        return 0
+    if (
+        lower.endswith(f" - {query}")
+        or lower.endswith(f" — {query}")
+        or lower.startswith(f"{query} - ")
+        or lower.startswith(f"{query} — ")
+    ):
+        return 1
+    if re.search(rf"\b{re.escape(query)}\b", lower):
+        return 2
+    return 3
+
+
 def find_windows_matching(substring: str) -> list[int]:
-    """Find all top-level window handles whose title contains substring (case-insensitive)."""
+    """Find top-level visible window handles matching substring, ranked by relevance."""
     clean_sub = substring.strip().lower()
-    matches: list[int] = []
+    if not clean_sub:
+        return []
+
+    ranked_matches: list[tuple[int, int, int]] = []
 
     def _enum_callback(hwnd, extra):
         if _USER32.IsWindowVisible(hwnd):
             buffer = ctypes.create_unicode_buffer(512)
             _USER32.GetWindowTextW(hwnd, buffer, 512)
             title = buffer.value
-            if clean_sub in title.lower():
-                matches.append(hwnd)
+            if title.strip() and clean_sub in title.lower():
+                rank = _window_match_rank(title, clean_sub)
+                ranked_matches.append((rank, len(ranked_matches), hwnd))
         return True
 
     cb = WNDENUMPROC(_enum_callback)
     _USER32.EnumWindows(cb, 0)
-    return matches
+    ranked_matches.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in ranked_matches]
 
 
 def bring_window_to_front(hwnd: int) -> bool:
-    """Restore and bring specified window handle to the foreground."""
+    """Restore (only if minimized) and bring specified window handle to foreground."""
     SW_RESTORE = 9
-    _USER32.ShowWindow(hwnd, SW_RESTORE)
+    SW_SHOW = 5
+    if hasattr(_USER32, "IsIconic") and _USER32.IsIconic(hwnd):
+        _USER32.ShowWindow(hwnd, SW_RESTORE)
+    else:
+        _USER32.ShowWindow(hwnd, SW_SHOW)
     success = bool(_USER32.SetForegroundWindow(hwnd))
     time.sleep(0.15)
-    return success
+    return success or (_USER32.GetForegroundWindow() == hwnd)
 
 
 def ensure_app_foreground(
