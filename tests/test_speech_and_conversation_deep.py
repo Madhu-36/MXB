@@ -98,6 +98,21 @@ def test_format_for_speech_custom_name():
     assert res == "Good morning Sam, your file is ready."
 
 
+@pytest.mark.parametrize("edge_in,edge_out", [
+    ("Wait, M! Don't close that.", "Wait, Em! Don't close that."),
+    ("Okay M.", "Okay Em."),
+    ("Welcome back M!", "Welcome back Em!"),
+    ("Good night M", "Good night Em"),
+    ("Goodbye M.", "Goodbye Em."),
+    ("Hey M? Are you ready?", "Hey Em? Are you ready?"),
+    ("M: Drive summary", "M: Drive summary"),
+    ("Okay M / s unit", "Okay M / s unit"),
+    ("Check A.M. schedule", "Check A.M. schedule"),
+])
+def test_format_for_speech_punctuation_and_farewell_edge_cases(edge_in, edge_out):
+    assert config.format_for_speech(edge_in) == edge_out
+
+
 # ---------------------------------------------------------------------------
 # 2. Conversation Session Lifecycle & Exit Phrases
 # ---------------------------------------------------------------------------

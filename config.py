@@ -193,21 +193,27 @@ def format_for_speech(text: str, address_term: str | None = None, spoken_term: s
 
     # When term is single letter 'M', only transform when used as a name
     if len(term) == 1:
+        esc = re.escape(term)
+        # Disallow units like "/ s" or hyphens or colons right after term
+        end_boundary = r"(?=[,.!?\s]|$)(?!\s*/\s*[A-Za-z])(?![:\-])"
         # Pattern 1: Preceded by comma: ", M" (and NOT preceded by digits)
         text = re.sub(
-            rf"(?<!\d)(?<!\d\s),\s*{re.escape(term)}\b(?=[,.:!?\s]|$)",
+            rf"(?<!\d)(?<!\d\s),\s*{esc}\b{end_boundary}",
             f", {spoken}",
             text,
         )
-        # Pattern 2: Start of sentence or string: "(^|[.!?]\s+)M" followed by comma, period, or space
+        # Pattern 2: Start of sentence or string: "(^|[.!?]\s+)M"
         text = re.sub(
-            rf"(^|(?<=[.!?]\s)){re.escape(term)}\b(?=[,.:!?\s]|$)",
+            rf"(^|(?<=[.!?]\s)){esc}\b{end_boundary}",
             lambda m: f"{m.group(1)}{spoken}",
             text,
         )
-        # Pattern 3: Following greetings or calling phrases (e.g. "Good morning M", "call you M", "address me as M")
+        # Pattern 3: Following greetings, farewells, or calling phrases without a comma
         text = re.sub(
-            rf"\b(hello|hi|hey|good\s+morning|good\s+afternoon|good\s+evening|welcome|greetings|thanks|thank\s+you|call\s+you|address\s+you\s+as|call\s+me|address\s+me\s+as)\s+{re.escape(term)}\b",
+            rf"\b(hello|hi|hey|good\s+morning|good\s+afternoon|good\s+evening|good\s+night|"
+            rf"morning|bye|goodbye|welcome(?:\s+back)?|greetings|thanks|thank\s+you|"
+            rf"okay|ok|sorry|call\s+you|address\s+you\s+as|call\s+me|address\s+me\s+as)"
+            rf"\s+{esc}\b{end_boundary}",
             rf"\1 {spoken}",
             text,
             flags=re.IGNORECASE,
