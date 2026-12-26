@@ -14,11 +14,18 @@ class Router:
     """Matches text against registered skills."""
 
     def __init__(self, skills: list[Skill] | None = None) -> None:
-        self.skills: list[Skill] = skills or []
+        self.skills: list[Skill] = []
+        for skill in skills or []:
+            self.register(skill)
 
     def register(self, skill: Skill) -> None:
-        """Register a new skill with the router."""
+        """Register a skill with the router, replacing any existing skill of the same name."""
+        self.skills = [existing for existing in self.skills if existing.name != skill.name]
         self.skills.append(skill)
+
+    def list_skill_names(self) -> list[str]:
+        """Return ordered registered skill names."""
+        return [s.name for s in self.skills]
 
     def route(self, text: str, context: SkillContext) -> SkillResult:
         """Find the first matching skill and execute its handler.

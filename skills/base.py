@@ -163,6 +163,15 @@ class Skill:
 SKILL_REGISTRY: list[Skill] = []
 
 
+def safe_match_group(match: re.Match[str], index: int = 1, default: str = "") -> str:
+    """Safely extract and strip a regex capture group without raising IndexError."""
+    try:
+        value = match.group(index)
+    except IndexError:
+        return default
+    return (value or default).strip()
+
+
 def register_skill(
     patterns: list[str] | str,
     description: str = "",
@@ -170,8 +179,18 @@ def register_skill(
     name: str | None = None,
 ):
     """Decorator for regex-based fast path skills."""
-    pattern_list = [patterns] if isinstance(patterns, str) else patterns
-    compiled_patterns = [re.compile(p, re.IGNORECASE) for p in pattern_list]
+    pattern_list = [patterns] if isinstance(patterns, str) else list(patterns)
+    if not pattern_list:
+        raise ValueError("Skill must define at least one regex pattern.")
+
+    compiled_patterns: list[re.Pattern[str]] = []
+    for raw_pattern in pattern_list:
+        if not isinstance(raw_pattern, str) or not raw_pattern.strip():
+            raise ValueError("Skill regex pattern cannot be empty or whitespace.")
+        try:
+            compiled_patterns.append(re.compile(raw_pattern, re.IGNORECASE))
+        except re.error as exc:
+            raise ValueError(f"Invalid regex pattern {raw_pattern!r} for skill '{name or '<unnamed>'}': {exc}") from exc
 
     def decorator(func: Callable[[re.Match[str], SkillContext], SkillResult | str]):
         skill_name = name or func.__name__
@@ -182,6 +201,7 @@ def register_skill(
             tier=tier,
             handler=func,
         )
+        SKILL_REGISTRY[:] = [existing for existing in SKILL_REGISTRY if existing.name != skill_name]
         SKILL_REGISTRY.append(skill_obj)
         return func
 
