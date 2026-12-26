@@ -632,6 +632,36 @@ def test_tool_clipboard_set_dry_run(context):
         mock_set.assert_not_called()
 
 
+def test_clipboard_retries_transient_lock_and_frees_on_failure():
+    import core.clipboard as cb
+
+    mock_user32 = MagicMock()
+    mock_kernel32 = MagicMock()
+    # First 2 OpenClipboard attempts fail, 3rd succeeds
+    mock_user32.OpenClipboard.side_effect = [0, 0, 1]
+    mock_kernel32.GlobalAlloc.return_value = 999
+    mock_kernel32.GlobalLock.return_value = 0x1000
+    # Simulate SetClipboardData failure -> GlobalFree MUST be called
+    mock_user32.SetClipboardData.return_value = 0
+
+    with patch.object(cb, "_USER32", mock_user32), \
+         patch.object(cb, "_KERNEL32", mock_kernel32), \
+         patch("core.clipboard.ctypes.memmove"), \
+         patch("core.clipboard.time.sleep") as mock_sleep:
+        ok = cb.set_clipboard_text("hello")
+        assert ok is False
+        assert mock_user32.OpenClipboard.call_count == 3
+        assert mock_sleep.call_count == 2
+        mock_kernel32.GlobalFree.assert_called_once_with(999)
+        mock_user32.CloseClipboard.assert_called_once()
+
+
+def test_clipboard_rejects_oversized_text():
+    import core.clipboard as cb
+
+    assert cb.set_clipboard_text("A" * (cb.MAX_CLIPBOARD_CHARS + 1)) is False
+
+
 # ---------------------------------------------------------------------------
 # 6. Timer, Reminder & Memory Tools
 # ---------------------------------------------------------------------------
