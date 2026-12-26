@@ -322,6 +322,22 @@ def test_tool_delete_file_not_found(context, tmp_path):
     res = delete_file({"filepath": str(missing)}, context)
     assert res.success is False
     assert "not found" in res.error.lower()
+    assert verify_delete({"filepath": str(missing)}, res, context) is False
+
+
+def test_tool_delete_file_refuses_directory(context, tmp_path):
+    folder = tmp_path / "important_folder"
+    folder.mkdir()
+    (folder / "keep.txt").write_text("do not wipe", encoding="utf-8")
+
+    with patch("skills.tool_delete_file._send_to_recycle_bin") as mock_recycle:
+        res = delete_file({"filepath": str(folder)}, context)
+        assert res.success is False
+        assert "directory" in res.error.lower()
+        assert folder.exists()
+        assert (folder / "keep.txt").exists()
+        mock_recycle.assert_not_called()
+        assert verify_delete({"filepath": str(folder)}, res, context) is False
 
 
 def test_tool_move_or_rename_file_rename(context, tmp_path):

@@ -15,6 +15,7 @@ FO_DELETE = 3
 FOF_ALLOWUNDO = 0x0040
 FOF_NOCONFIRMATION = 0x0010
 FOF_SILENT = 0x0004
+FOF_NOERRORUI = 0x0400
 
 
 class SHFILEOPSTRUCTW(ctypes.Structure):
@@ -39,7 +40,7 @@ def _send_to_recycle_bin(path_str: str) -> bool:
     file_op.wFunc = FO_DELETE
     file_op.pFrom = from_buffer
     file_op.pTo = None
-    file_op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT
+    file_op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
     file_op.fAnyOperationsAborted = False
     file_op.hNameMappings = None
     file_op.lpszProgressTitle = None
@@ -49,6 +50,8 @@ def _send_to_recycle_bin(path_str: str) -> bool:
 
 
 def verify_delete(args: dict[str, Any], result: ToolResult, context: ToolExecutionContext) -> bool:
+    if not result.success:
+        return False
     if context.dry_run:
         return True
     path_str = args.get("filepath", "")
@@ -77,7 +80,25 @@ def delete_file(args: dict[str, Any], context: ToolExecutionContext) -> ToolResu
         return ToolResult(success=False, error=err, message=err)
 
     if not target_path.exists():
-        return ToolResult(success=False, error=f"File not found: {target_path.name}")
+        return ToolResult(
+            success=False,
+            error=f"File not found: {target_path.name}",
+            message=f"File '{target_path.name}' not found.",
+        )
+
+    if target_path.is_dir():
+        return ToolResult(
+            success=False,
+            error=f"Refusing to delete directory: {target_path.name}",
+            message=f"'{target_path.name}' is a folder. I only recycle individual files.",
+        )
+
+    if not target_path.is_file():
+        return ToolResult(
+            success=False,
+            error=f"Target is not a regular file: {target_path.name}",
+            message=f"'{target_path.name}' is not a regular file.",
+        )
 
     if context.dry_run:
         return ToolResult(success=True, message=f"[Dry-Run] Would send {target_path.name} to Recycle Bin")
