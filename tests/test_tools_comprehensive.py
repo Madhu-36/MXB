@@ -190,6 +190,36 @@ def test_tool_read_file_outside_allowed_roots(context):
     assert "outside allowed" in res.error.lower()
 
 
+def test_tool_read_file_clamps_max_chars_and_rejects_invalid_type(context, tmp_path):
+    target = tmp_path / "clamp_test.txt"
+    target.write_text("B" * 25000, encoding="utf-8")
+
+    bad = read_file({"filepath": str(target), "max_chars": "not-a-number"}, context)
+    assert bad.success is False
+    assert "max_chars" in bad.error.lower()
+
+    bad_bool = read_file({"filepath": str(target), "max_chars": True}, context)
+    assert bad_bool.success is False
+
+    clamped_low = read_file({"filepath": str(target), "max_chars": 0}, context)
+    assert clamped_low.success is True
+    assert len(clamped_low.output) == 1
+
+    clamped_high = read_file({"filepath": str(target), "max_chars": 999999}, context)
+    assert clamped_high.success is True
+    assert len(clamped_high.output) == 20000
+    assert "Truncated to 20000 chars" in clamped_high.message
+
+
+def test_tool_read_file_rejects_binary_nul_file(context, tmp_path):
+    binary_file = tmp_path / "blob.bin"
+    binary_file.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+
+    res = read_file({"filepath": str(binary_file)}, context)
+    assert res.success is False
+    assert "binary" in res.error.lower()
+
+
 def test_tool_list_dir_existing(context, tmp_path):
     (tmp_path / "file1.txt").write_text("1")
     (tmp_path / "file2.txt").write_text("2")
