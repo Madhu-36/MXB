@@ -134,9 +134,12 @@ def find_app_path(app_name: str) -> str | None:
 
 def launch_executable(exe_path: str) -> subprocess.Popen[bytes]:
     """Launch an application executable safely without invoking a shell interpreter."""
-    target = str(exe_path).strip().strip('"')
+    target = str(exe_path or "").strip().strip('"')
     if not target:
         raise ValueError("Executable path cannot be empty.")
+
+    if len(target) > 512 or any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        raise ValueError(f"Rejected unsafe executable specification: '{target}'")
 
     if any(ch in _SHELL_METACHARS for ch in target) and not Path(target).exists():
         raise ValueError(f"Rejected unsafe executable specification: '{target}'")

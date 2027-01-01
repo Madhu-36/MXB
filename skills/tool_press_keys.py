@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
 from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_tool
+
+MAX_KEYS_COMBO_CHARS = 40
+_VALID_KEY_COMBO_RE = re.compile(r"^[a-z0-9_]+(?:\s+[a-z0-9_]+)?(?:\+[a-z0-9_]+(?:\s+[a-z0-9_]+)?){0,3}$")
 
 SAFE_KEYS_ALLOWLIST = {
     "ctrl+s", "ctrl+a", "ctrl+c", "ctrl+v", "ctrl+z",
@@ -27,9 +31,18 @@ SAFE_KEYS_ALLOWLIST = {
     risk_tier=RiskTier.SAFE,
 )
 def press_keys(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    keys = args.get("keys", "").strip().lower()
+    raw_keys = args.get("keys", "")
+    if not isinstance(raw_keys, str):
+        return ToolResult(success=False, error="Keys must be a string.")
+    keys = raw_keys.strip().lower()
     if not keys:
         return ToolResult(success=False, error="No keys specified.")
+    if len(keys) > MAX_KEYS_COMBO_CHARS or not _VALID_KEY_COMBO_RE.match(keys):
+        return ToolResult(
+            success=False,
+            error=f"Invalid key combination format: '{keys}'",
+            message="That key shortcut format is invalid.",
+        )
 
     # If keys are outside the safe allowlist, elevate to ASK
     if keys not in SAFE_KEYS_ALLOWLIST:

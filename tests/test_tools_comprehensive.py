@@ -593,6 +593,17 @@ def test_tool_press_keys_dry_run(context):
         mock_send.assert_not_called()
 
 
+def test_open_app_and_press_keys_reject_unsafe_or_malformed_inputs(context):
+    for bad_app in ("notepad & calc", "app;rm -rf", "notepad\nwhoami", "../evil.exe", "a" * 150):
+        res = open_app({"app_name": bad_app}, context)
+        assert res.success is False
+        assert "unsafe" in res.error.lower()
+
+    for bad_keys in ("   ", "ctrl+alt+del+shift+extra+x", "ctrl+s;whoami", "ctrl+" + ("a" * 50)):
+        res_k = press_keys({"keys": bad_keys}, context)
+        assert res_k.success is False
+
+
 def test_tool_focus_window_found(context):
     with patch("skills.tool_focus_window.find_windows_matching", return_value=[12345]), \
          patch("skills.tool_focus_window.bring_window_to_front", return_value=True):

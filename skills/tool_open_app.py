@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 from typing import Any
@@ -11,6 +12,10 @@ from safety.app_finder import find_app_path, launch_executable
 from safety.logger import log_action
 from safety.permissions import check_app_allowed
 from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_tool
+
+
+MAX_APP_NAME_CHARS = 120
+_UNSAFE_APP_CHARS = set("&|;><`$\r\n\t\x00")
 
 
 def verify_open_app(args: dict[str, Any], result: ToolResult, context: ToolExecutionContext) -> bool:
@@ -37,12 +42,30 @@ def verify_open_app(args: dict[str, Any], result: ToolResult, context: ToolExecu
     verify_fn=verify_open_app,
 )
 def open_app(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    app_name = args.get("app_name", "").strip()
+    raw_name = args.get("app_name", "")
+    if not isinstance(raw_name, str):
+        return ToolResult(success=False, error="Application name must be a string.")
+    app_name = raw_name.strip()
     if not app_name:
         return ToolResult(success=False, error="No application name provided.")
+    if (
+        len(app_name) > MAX_APP_NAME_CHARS
+        or ".." in app_name
+        or any(ch in _UNSAFE_APP_CHARS or ord(ch) < 32 or ord(ch) == 127 for ch in app_name)
+    ):
+        return ToolResult(
+            success=False,
+            error=f"Unsafe or invalid application name: '{app_name}'",
+            message="I cannot open an application with unsafe characters.",
+        )
 
     custom_whitelist = set(context.memory.get_app_whitelist())
-    allowed, resolved_exe = check_app_allowed(app_name, custom_whitelist=custom_whitelist)
+    custom_aliases = context.memory.data.get("app_aliases", {})
+    allowed, resolved_exe = check_app_allowed(
+        app_name,
+        custom_whitelist=custom_whitelist,
+        custom_aliases=custom_aliases,
+    )
 
     # If unapproved, ask user confirmation (unless already approved at the plan gate)
     if not allowed:
