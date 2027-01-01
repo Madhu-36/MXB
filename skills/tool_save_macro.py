@@ -61,7 +61,8 @@ def save_macro(args: dict[str, Any], context: ToolExecutionContext) -> ToolResul
     if context.dry_run:
         return ToolResult(success=True, message=f"[Dry-Run] Would save macro '{name}' with {len(steps)} steps.")
 
-    macros = context.memory.data.setdefault("macros", {})
-    macros[name] = steps
-    context.memory.save()
+    try:
+        context.memory.save_macro(name, steps)
+    except ValueError as exc:
+        return ToolResult(success=False, error=str(exc), message=str(exc))
     return ToolResult(success=True, message=f"Saved macro '{name}' with {len(steps)} steps.")

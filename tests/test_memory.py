@@ -82,3 +82,27 @@ def test_memory_blocks_secrets_and_enforces_caps(tmp_path, monkeypatch):
     assert len(mem.data["facts"]) == MAX_FACTS_COUNT
     assert "fact_0" not in mem.data["facts"]
     assert f"fact_{MAX_FACTS_COUNT + 14}" in mem.data["facts"]
+
+
+def test_memory_macros_enforce_cap_secrets_and_deepcopy(tmp_path):
+    import pytest
+    from memory.store import MAX_MACROS_COUNT
+
+    mem = Memory(filepath=tmp_path / "macros.json")
+
+    with pytest.raises(ValueError, match="secrets"):
+        mem.save_macro("evil_macro", [{"tool": "type_text", "args": {"expected_app": "notepad", "text": "sk-ant-secretvalue123456"}}])
+
+    source_steps = [{"tool": "get_datetime", "args": {"query_type": "date"}}]
+    mem.save_macro("morning", source_steps)
+    source_steps[0]["args"]["query_type"] = "mutated"
+
+    stored = mem.get_macro("MORNING")
+    assert stored == [{"tool": "get_datetime", "args": {"query_type": "date"}}]
+    assert mem.get_macro("missing_macro") is None
+
+    for i in range(MAX_MACROS_COUNT + 5):
+        mem.save_macro(f"macro_{i}", [{"tool": "get_datetime", "args": {}}])
+    assert len(mem.data["macros"]) == MAX_MACROS_COUNT
+    assert "macro_0" not in mem.data["macros"]
+    assert f"macro_{MAX_MACROS_COUNT + 4}" in mem.data["macros"]

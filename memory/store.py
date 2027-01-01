@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import datetime
 import json
 import os
@@ -202,6 +203,33 @@ class Memory:
         """Retrieve a stored fact by key."""
         with self._lock:
             return self.data.get("facts", {}).get(key.strip().lower())
+
+    # Macros ----------------------------------------------------------------
+
+    def get_macro(self, name: str) -> list[dict[str, Any]] | None:
+        """Retrieve a deep copy of saved macro steps by name."""
+        clean = name.strip().lower()
+        with self._lock:
+            steps = self.data.get("macros", {}).get(clean)
+            return copy.deepcopy(steps) if isinstance(steps, list) else None
+
+    def save_macro(self, name: str, steps: list[dict[str, Any]]) -> None:
+        """Persist a macro under lock, blocking secrets and capping count."""
+        clean = name.strip().lower()
+        if not clean or not isinstance(steps, list) or not steps:
+            raise ValueError("Macro name and non-empty steps are required.")
+        if is_sensitive_secret(clean, json.dumps(steps, default=str)):
+            raise ValueError("Cannot store secrets, passwords, or API keys in memory.")
+        with self._lock:
+            macros = self.data.setdefault("macros", {})
+            if clean in macros:
+                del macros[clean]
+            macros[clean] = copy.deepcopy(steps)
+            while len(macros) > MAX_MACROS_COUNT:
+                oldest = next(iter(macros))
+                del macros[oldest]
+        self.save()
+        log_action("macro_saved", {"macro": clean, "steps": len(steps)})
 
     # User Identity & Address Terms -----------------------------------------
 

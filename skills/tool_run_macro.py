@@ -31,11 +31,14 @@ def run_macro(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult
         )
 
     name = args.get("name", "").strip().lower()
-    macros = context.memory.data.get("macros", {})
-    if name not in macros:
+    steps = (
+        context.memory.get_macro(name)
+        if hasattr(context.memory, "get_macro")
+        else context.memory.data.get("macros", {}).get(name)
+    )
+    if steps is None:
         return ToolResult(success=False, error=f"Macro '{name}' not found.", message=f"Macro '{name}' does not exist.")
 
-    steps = macros[name]
     if not isinstance(steps, list) or not steps:
         return ToolResult(success=False, error=f"Macro '{name}' has no valid steps.")
 
