@@ -137,7 +137,9 @@ def ensure_app_foreground(
     If not running or not in foreground, launches or focuses it, waiting
     up to `timeout` seconds.
     """
-    clean_name = app_name.strip().lower()
+    clean_name = (app_name or "").strip().lower()
+    if not clean_name:
+        return False
 
     # 1. Is it already the active foreground window?
     curr_title = get_foreground_window_title().lower()
@@ -146,8 +148,8 @@ def ensure_app_foreground(
 
     # 2. Is there an open window matching the app?
     matches = find_windows_matching(clean_name)
-    if matches:
-        bring_window_to_front(matches[0])
+    for hwnd in matches[:3]:
+        bring_window_to_front(hwnd)
         time.sleep(0.3)
         if clean_name in get_foreground_window_title().lower():
             return True
@@ -196,9 +198,16 @@ def type_safely_into_foreground(
     """
     import keyboard
 
+    if not isinstance(expected_app_name, str) or not expected_app_name.strip():
+        return False, "Aborted typing: expected target application name is empty."
+    if not isinstance(text, str):
+        return False, "Aborted typing: text payload must be a string."
+
+    expected_lower = expected_app_name.strip().lower()
+
     # Verify initial focus
     initial_title = get_foreground_window_title()
-    if expected_app_name.lower() not in initial_title.lower():
+    if expected_lower not in initial_title.lower():
         msg = f"Aborted typing: expected window '{expected_app_name}', but active window is '{initial_title}'."
         log_action("typing_aborted_wrong_window", {"expected": expected_app_name, "actual": initial_title})
         return False, msg
@@ -215,7 +224,7 @@ def type_safely_into_foreground(
                 return False, msg
 
             curr_title = get_foreground_window_title()
-            if expected_app_name.lower() not in curr_title.lower():
+            if expected_lower not in curr_title.lower():
                 msg = f"Aborted typing mid-way: focus changed from '{expected_app_name}' to '{curr_title}'."
                 log_action("typing_focus_lost", {"expected": expected_app_name, "current": curr_title, "chunk": idx})
                 return False, msg
@@ -224,7 +233,7 @@ def type_safely_into_foreground(
 
         # Final post-typing focus verification
         after_title = get_foreground_window_title()
-        if expected_app_name.lower() not in after_title.lower():
+        if expected_lower not in after_title.lower():
             msg = f"Warning: Window focus changed from '{expected_app_name}' to '{after_title}' during typing."
             log_action("typing_focus_lost", {"expected": expected_app_name, "final": after_title})
             return False, msg

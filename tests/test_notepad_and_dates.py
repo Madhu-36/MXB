@@ -209,3 +209,20 @@ def test_timer_and_reminder_guard_zero_negative_and_excessive_durations(tmp_path
     assert set_reminder({"message": "Ping", "minutes": -1}, ctx).success is False
     assert set_reminder({"message": "Ping", "minutes": 1500}, ctx).success is False
     assert set_reminder({"message": "", "minutes": 5}, ctx).success is False
+
+
+def test_type_safely_rejects_empty_expected_app_and_non_string_text():
+    from core.window_control import ensure_app_foreground, type_safely_into_foreground
+
+    with patch("core.window_control.get_foreground_window_title", return_value="Any Window"), \
+         patch("keyboard.write") as mock_write:
+        ok_empty, msg_empty = type_safely_into_foreground("hi", "   ")
+        assert ok_empty is False
+        assert "empty" in msg_empty.lower()
+
+        ok_type, msg_type = type_safely_into_foreground(123, "notepad")
+        assert ok_type is False
+        assert "string" in msg_type.lower()
+        mock_write.assert_not_called()
+
+    assert ensure_app_foreground("   ") is False

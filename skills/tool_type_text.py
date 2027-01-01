@@ -36,7 +36,12 @@ def verify_type_text(args: dict[str, Any], result: ToolResult, context: ToolExec
 )
 def type_text(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
     text = args.get("text", "")
-    expected = args.get("expected_app", "").strip()
+    expected_raw = args.get("expected_app", "")
+    if not isinstance(text, str):
+        return ToolResult(success=False, error="Text to type must be a string.")
+    if not isinstance(expected_raw, str):
+        return ToolResult(success=False, error="expected_app must be a string.")
+    expected = expected_raw.strip()
 
     if not expected:
         return ToolResult(success=False, error="expected_app must be specified to prevent misdirected typing.")
