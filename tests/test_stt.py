@@ -101,3 +101,14 @@ def test_parse_input_device_and_mic_test_cli():
         mic_test.main(["--list"])
         mock_list.assert_called_once()
         mock_rec.assert_not_called()
+
+
+def test_stt_prepare_clamps_target_peak_and_rejects_unknown_engine():
+    samples = np.array([0.05, -0.05], dtype=np.float32)
+    high = stt.prepare(samples, target_peak=5.0)
+    assert np.max(np.abs(high)) <= 1.0
+
+    low = stt.prepare(np.array([0.8, -0.8], dtype=np.float32), target_peak=-1.0)
+    assert np.max(np.abs(low)) == pytest.approx(0.05, rel=1e-3)
+
+    assert stt.transcribe(samples, engine="invalid_engine") == ""

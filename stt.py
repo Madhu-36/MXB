@@ -75,6 +75,7 @@ def prepare(audio: np.ndarray, target_peak: float = 0.90) -> np.ndarray:
     if audio is None or len(audio) == 0:
         return np.zeros(0, dtype=np.float32)
 
+    safe_peak = float(np.clip(float(target_peak), 0.05, 1.0))
     data = np.nan_to_num(np.asarray(audio, dtype=np.float32), nan=0.0, posinf=1.0, neginf=-1.0).squeeze()
     if data.ndim > 1:
         data = np.mean(data, axis=1)
@@ -87,7 +88,7 @@ def prepare(audio: np.ndarray, target_peak: float = 0.90) -> np.ndarray:
 
     if peak > 1e-4:
         # Boost quiet microphone signals
-        gain = target_peak / peak
+        gain = safe_peak / peak
         # Limit excessive gain boost to avoid blowing up background noise
         gain = min(gain, 12.0)
         data = data * gain
@@ -96,14 +97,18 @@ def prepare(audio: np.ndarray, target_peak: float = 0.90) -> np.ndarray:
 
 
 def _log_stt_error_to_file(error_text: str) -> None:
-    """Write detailed STT error tracebacks to data/stt_errors.log."""
-    try:
-        config.STT_ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.datetime.now().isoformat()
-        with open(config.STT_ERROR_LOG, "a", encoding="utf-8") as f:
-            f.write(f"=== {timestamp} ===\n{error_text}\n\n")
-    except OSError as err:
-        print(f"[STT Logger Error] Could not write to {config.STT_ERROR_LOG}: {err}")
+    """Write detailed STT error tracebacks to data/stt_errors.log with lock and rotation."""
+    from safety.logger import _rotate_if_oversized
+
+    with _STT_LOCK:
+        try:
+            config.STT_ERROR_LOG.parent.mkdir(parents=True, exist_ok=True)
+            _rotate_if_oversized(config.STT_ERROR_LOG)
+            timestamp = datetime.datetime.now().isoformat()
+            with open(config.STT_ERROR_LOG, "a", encoding="utf-8") as f:
+                f.write(f"=== {timestamp} ===\n{error_text}\n\n")
+        except OSError as err:
+            print(f"[STT Logger Error] Could not write to {config.STT_ERROR_LOG}: {err}")
 
 
 def _transcribe_offline_whisper(audio: np.ndarray) -> str:
@@ -111,12 +116,14 @@ def _transcribe_offline_whisper(audio: np.ndarray) -> str:
     global _WHISPER_MODEL, _WHISPER_AVAILABLE
     from faster_whisper import WhisperModel
 
-    if _WHISPER_MODEL is None:
-        _WHISPER_MODEL = WhisperModel(
-            config.WHISPER_MODEL_SIZE,
-            device="cpu",
-            compute_type=config.WHISPER_COMPUTE_TYPE,
-        )
+    with _STT_LOCK:
+        if _WHISPER_MODEL is None:
+            _WHISPER_MODEL = WhisperModel(
+                config.WHISPER_MODEL_SIZE,
+                device="cpu",
+                compute_type=config.WHISPER_COMPUTE_TYPE,
+            )
+        model = _WHISPER_MODEL
 
     # Convert normalized float32 to temporary WAV for faster-whisper
     int16_data = (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16)
@@ -130,9 +137,10 @@ def _transcribe_offline_whisper(audio: np.ndarray) -> str:
             wf.setframerate(config.AUDIO_SAMPLE_RATE)
             wf.writeframes(int16_data.tobytes())
 
-        segments, _ = _WHISPER_MODEL.transcribe(tmp_name, beam_size=5)
+        segments, _ = model.transcribe(tmp_name, beam_size=5)
         text = " ".join(seg.text for seg in segments).strip()
-        _WHISPER_AVAILABLE = True
+        with _STT_LOCK:
+            _WHISPER_AVAILABLE = True
         return text
     finally:
         if Path(tmp_name).exists():
@@ -192,6 +200,11 @@ def transcribe(audio: np.ndarray, engine: str = "auto") -> str:
     if audio is None or len(audio) == 0:
         return ""
 
+    selected_engine = str(engine or "auto").strip().lower()
+    if selected_engine not in ("auto", "offline", "google"):
+        log_action("stt_invalid_engine", {"engine": selected_engine})
+        return ""
+
     # Condition & normalize mic audio
     conditioned = prepare(audio)
     text = ""
@@ -199,7 +212,7 @@ def transcribe(audio: np.ndarray, engine: str = "auto") -> str:
 
     # Strategy 1: Offline faster-whisper
     with _STT_LOCK:
-        should_try_offline = engine in ("auto", "offline") and _WHISPER_AVAILABLE is not False
+        should_try_offline = selected_engine in ("auto", "offline") and _WHISPER_AVAILABLE is not False
 
     if should_try_offline:
         try:
@@ -226,11 +239,11 @@ def transcribe(audio: np.ndarray, engine: str = "auto") -> str:
 
             log_action("stt_offline_failed", {"error": str(exc)})
 
-            if engine == "offline":
+            if selected_engine == "offline":
                 raise
 
     # Strategy 2: Fallback to Google Web Speech API
-    if not text and engine in ("auto", "google"):
+    if not text and selected_engine in ("auto", "google"):
         try:
             text = _transcribe_google_speech(conditioned)
             if text:
