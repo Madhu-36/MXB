@@ -553,14 +553,24 @@ def check_proactive_habit_offer(
         for token in suggestion.actions:
             if token.startswith("open_app:"):
                 steps.append({"tool": "open_app", "args": {"app_name": token.split(":", 1)[1]}})
+            elif token.startswith("open_url:"):
+                steps.append({"tool": "open_url", "args": {"url": token.split(":", 1)[1]}})
             elif token == "tell_time":
                 steps.append({"tool": "get_datetime", "args": {"query_type": "time"}})
             elif token == "tell_date":
                 steps.append({"tool": "get_datetime", "args": {"query_type": "date"}})
+            elif token in ("good_morning", "morning_briefing"):
+                steps.append({"tool": "morning_briefing", "args": {}})
         if steps:
             macro_name = f"habit_{suggestion.target_hour:02d}h"
-            memory.data.setdefault("macros", {})[macro_name] = steps
-            memory.save()
+            if hasattr(memory, "save_macro"):
+                try:
+                    memory.save_macro(macro_name, steps)
+                except ValueError:
+                    return False
+            else:
+                memory.data.setdefault("macros", {})[macro_name] = steps
+                memory.save()
     return approved
 
 

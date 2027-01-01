@@ -6,6 +6,8 @@ across 3 or more distinct days and prepares a one-time suggestion.
 
 from __future__ import annotations
 
+import collections
+from contextlib import nullcontext
 import datetime
 import json
 from dataclasses import dataclass
@@ -68,13 +70,16 @@ def detect_recurring_habit(
     min_days: int = 3,
     sequence_len: int = 3,
     hour_tolerance: int = 1,
+    max_log_lines: int = 5000,
 ) -> HabitSuggestion | None:
-    """Inspect historical actions and return at most ONE unsuggested recurring 3-step habit.
+    """Inspect recent historical actions and return at most ONE unsuggested recurring 3-step habit.
 
     Returns None if habit suggestions are globally muted ('don't ask again'),
     or if no pattern meets threshold across >= min_days distinct dates.
     """
     if memory.data.get("habit_suggestions_muted"):
+        return None
+    if min_days < 1 or sequence_len < 1 or hour_tolerance < 0:
         return None
 
     target_log = log_file or config.LOG_FILE
@@ -83,22 +88,25 @@ def detect_recurring_habit(
 
     per_day_events: dict[str, list[tuple[int, str]]] = {}
     try:
-        with open(target_log, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
+        with open(target_log, "r", encoding="utf-8", errors="replace") as f:
+            recent_lines = collections.deque(f, maxlen=max(100, int(max_log_lines)))
+        for line in recent_lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entry = json.loads(line)
+                if not isinstance(entry, dict):
                     continue
-                try:
-                    entry = json.loads(line)
-                    ts_raw = entry.get("timestamp")
-                    label = _parse_action_label(entry)
-                    if not ts_raw or not label:
-                        continue
-                    dt = datetime.datetime.fromisoformat(ts_raw)
-                    day_key = dt.date().isoformat()
-                    per_day_events.setdefault(day_key, []).append((dt.hour, label))
-                except (ValueError, json.JSONDecodeError, TypeError):
+                ts_raw = entry.get("timestamp")
+                label = _parse_action_label(entry)
+                if not ts_raw or not label:
                     continue
+                dt = datetime.datetime.fromisoformat(str(ts_raw))
+                day_key = dt.date().isoformat()
+                per_day_events.setdefault(day_key, []).append((dt.hour, label))
+            except (ValueError, json.JSONDecodeError, TypeError):
+                continue
     except OSError:
         return None
 
@@ -158,13 +166,16 @@ def detect_recurring_habit(
 
 def record_habit_outcome(memory: Memory, signature: str, accepted: bool, mute_forever: bool = False) -> None:
     """Persist one-time habit offer outcome so MXB never nags the user twice."""
-    if mute_forever:
-        memory.data["habit_suggestions_muted"] = True
-    suggested = memory.data.setdefault("suggested_habits", [])
-    if signature not in suggested:
-        suggested.append(signature)
-    if not accepted:
-        declined = memory.data.setdefault("declined_habits", [])
-        if signature not in declined:
-            declined.append(signature)
+    lock = getattr(memory, "_lock", None)
+    guard = lock if lock is not None else nullcontext()
+    with guard:
+        if mute_forever:
+            memory.data["habit_suggestions_muted"] = True
+        suggested = memory.data.setdefault("suggested_habits", [])
+        if signature not in suggested:
+            suggested.append(signature)
+        if not accepted:
+            declined = memory.data.setdefault("declined_habits", [])
+            if signature not in declined:
+                declined.append(signature)
     memory.save()

@@ -246,3 +246,31 @@ def test_scheduler_survives_corrupt_entries_and_cancels_cleanly(tmp_path):
     assert remove_scheduled_item(ev_id, store_path=rem_file) is True
     time.sleep(0.35)
     assert fired == []
+
+
+def test_habits_tolerates_malformed_lines_and_proactive_macro_supports_urls(tmp_path, monkeypatch):
+    import json
+    import config
+    from core.habits import detect_recurring_habit
+    from main import check_proactive_habit_offer
+    from memory.store import Memory
+
+    mem = Memory(filepath=tmp_path / "mem.json")
+    log_path = tmp_path / "action_log.jsonl"
+
+    lines = ["{not json", "[]", json.dumps({"timestamp": "bad-date", "action": "open_url", "details": {"url": "https://x.com"}})]
+    for day in ("2026-12-01", "2026-12-02", "2026-12-03"):
+        lines.append(json.dumps({"timestamp": f"{day}T09:10:00", "action": "open_app", "details": {"app": "notepad"}}))
+        lines.append(json.dumps({"timestamp": f"{day}T09:11:00", "action": "open_url", "details": {"url": "https://github.com/Madhu-36/MXB"}}))
+        lines.append(json.dumps({"timestamp": f"{day}T09:12:00", "action": "tell_time", "details": {}}))
+    log_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # Bounded tail & malformed lines handled cleanly
+    assert detect_recurring_habit(mem, log_file=log_path, min_days=0) is None
+    monkeypatch.setattr(config, "PROACTIVE_HABITS_ENABLED", True)
+    monkeypatch.setattr(config, "is_quiet_hours", lambda now=None: False)
+
+    assert check_proactive_habit_offer(mem, confirm_handler=lambda p: True, log_file=log_path) is True
+    macro = mem.get_macro("habit_09h")
+    assert macro is not None
+    assert any(s["tool"] == "open_url" for s in macro)
