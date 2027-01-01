@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import re
 import urllib.request
 from typing import Any
@@ -24,27 +25,45 @@ from skills.base import (
 
 
 def fetch_weather_summary(
-    latitude: float = config.WEATHER_LATITUDE,
-    longitude: float = config.WEATHER_LONGITUDE,
+    latitude: float | None = None,
+    longitude: float | None = None,
     timeout: float = 3.0,
 ) -> str | None:
     """Fetch brief current temperature/wind from free no-key Open-Meteo HTTPS endpoint."""
     if not getattr(config, "WEATHER_ENABLED", False):
         return None
 
+    lat_val = config.WEATHER_LATITUDE if latitude is None else latitude
+    lon_val = config.WEATHER_LONGITUDE if longitude is None else longitude
+    try:
+        lat = float(lat_val)
+        lon = float(lon_val)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lon) and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0):
+        return None
+
     url = (
         f"https://api.open-meteo.com/v1/forecast"
-        f"?latitude={latitude}&longitude={longitude}&current_weather=true"
+        f"?latitude={lat:.4f}&longitude={lon:.4f}&current_weather=true"
     )
     try:
         req = urllib.request.Request(url, headers={"user-agent": "MXB-Assistant/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
-        cur = payload.get("current_weather", {})
+        if not isinstance(payload, dict):
+            return None
+        cur = payload.get("current_weather")
+        if not isinstance(cur, dict):
+            return None
         temp = cur.get("temperature")
         wind = cur.get("windspeed")
-        if temp is not None:
-            wind_txt = f" with {wind} km/h wind" if wind is not None else ""
+        if isinstance(temp, (int, float)) and not isinstance(temp, bool):
+            wind_txt = (
+                f" with {wind} km/h wind"
+                if isinstance(wind, (int, float)) and not isinstance(wind, bool)
+                else ""
+            )
             return f"Currently {temp} degrees Celsius{wind_txt}"
     except Exception:
         return None

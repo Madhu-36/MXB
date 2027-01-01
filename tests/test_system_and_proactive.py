@@ -175,3 +175,34 @@ def test_morning_briefing_tool_and_legacy_trigger(tmp_path, monkeypatch):
     legacy_res = brain.process("good morning")
     assert legacy_res.success is True
     assert "Good morning, M." in legacy_res.reply
+
+
+def test_fetch_weather_summary_reads_live_config_and_validates_coords(monkeypatch):
+    import json
+    from unittest.mock import MagicMock
+    import config
+    from skills.tool_morning_briefing import fetch_weather_summary
+
+    monkeypatch.setattr(config, "WEATHER_ENABLED", True)
+    monkeypatch.setattr(config, "WEATHER_LATITUDE", 51.5074)
+    monkeypatch.setattr(config, "WEATHER_LONGITUDE", -0.1278)
+
+    seen_urls = []
+    fake_resp = MagicMock()
+    fake_resp.__enter__ = MagicMock(return_value=fake_resp)
+    fake_resp.__exit__ = MagicMock(return_value=False)
+    fake_resp.read.return_value = json.dumps(["unexpected", "list"]).encode("utf-8")
+
+    def fake_urlopen(req, timeout=None):
+        seen_urls.append(req.full_url)
+        return fake_resp
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        assert fetch_weather_summary() is None
+        assert "latitude=51.5074&longitude=-0.1278" in seen_urls[0]
+
+    # Out-of-range coordinates must return None without network call
+    with patch("urllib.request.urlopen") as mock_open:
+        assert fetch_weather_summary(latitude=95.0, longitude=10.0) is None
+        assert fetch_weather_summary(latitude=12.0, longitude=200.0) is None
+        mock_open.assert_not_called()
