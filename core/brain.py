@@ -108,13 +108,26 @@ class Brain:
             )
             legacy_result = self.legacy_router.route(text, legacy_context)
 
-            # Record bounded turn history
+            # Record bounded turn and fallback action history
             self.conversation_history.append({"user": text, "assistant": legacy_result.reply})
             if len(self.conversation_history) > MAX_CONVERSATION_TURNS:
                 self.conversation_history = self.conversation_history[-MAX_CONVERSATION_TURNS:]
+
+            self.recent_actions.append({
+                "request": text,
+                "tool": "legacy_route",
+                "args": {},
+                "success": legacy_result.success,
+            })
+            if len(self.recent_actions) > MAX_RECENT_ACTIONS:
+                self.recent_actions = self.recent_actions[-MAX_RECENT_ACTIONS:]
+
             if self.hud and hasattr(self.hud, "set_reply"):
                 from hud.state import HUDState
                 self.hud.set_reply(legacy_result.reply)
+                legacy_detail = legacy_result.data.get("detail") if isinstance(legacy_result.data, dict) else None
+                if legacy_detail and hasattr(self.hud, "set_detail"):
+                    self.hud.set_detail(legacy_detail)
                 self.hud.set_state(HUDState.SPEAKING)
             if self.speaker and hasattr(self.speaker, "say") and not config.SILENT_MODE:
                 self.speaker.say(config.format_for_speech(legacy_result.reply))
@@ -172,6 +185,11 @@ class Brain:
             and hasattr(self.planner, "replan")
             and replan_attempt < MAX_REPLAN_ATTEMPTS
         ):
+            if _check_abort():
+                exec_result.aborted = True
+                exec_result.reply = "Stopped."
+                exec_result.error_message = "Aborted before replan."
+                break
             replan_attempt += 1
             recovery_context = build_planner_context(
                 memory=self.memory,

@@ -70,3 +70,50 @@ def test_brain_bounds_history_and_maps_risk_tier(tmp_path):
     brain.process("help")
     assert len(brain.conversation_history) <= MAX_CONVERSATION_TURNS
     assert len(brain.recent_actions) <= MAX_RECENT_ACTIONS
+
+
+def test_brain_legacy_sets_hud_detail_and_executor_blocks_invalid_plan(tmp_path):
+    from core.executor import execute_plan
+    from core.validator import validate_plan
+    from hud.controller import HeadlessHUD
+    from skills.base import ToolExecutionContext
+
+    mem = Memory(filepath=tmp_path / "mem.json")
+    mem.set_fact("drink", "green tea")
+    hud = HeadlessHUD()
+    brain = Brain(memory=mem, hud=hud)
+    brain._llm_fallback_announced = True
+
+    res = brain.process("what do you remember?")
+    assert res.success is True
+    assert "drink: green tea" in hud.snapshot.detail
+    assert any(a.get("tool") == "legacy_route" for a in brain.recent_actions)
+
+    # Executor defense-in-depth refuses invalid/BLOCKED PlanValidationResult directly
+    bad_val = validate_plan({"confidence": 1.0, "steps": [{"tool": "powershell", "args": {"cmd": "dir"}}]})
+    exec_res = execute_plan(bad_val, ToolExecutionContext(memory=mem))
+    assert exec_res.success is False
+    assert "blocked" in exec_res.error_message.lower()
+
+
+def test_brain_aborts_replan_immediately_when_kill_switch_pressed(tmp_path):
+    from unittest.mock import patch
+    from core.planner import LLMClient, Planner
+
+    mem = Memory(filepath=tmp_path / "mem.json")
+    mem.data.setdefault("favourite_folders", {})["tmp"] = str(tmp_path)
+    calls = [0]
+
+    def failing_plan(s, u):
+        calls[0] += 1
+        return '{"understood": "Read missing", "confidence": 0.9, "steps": [{"tool": "read_file", "args": {"filepath": "tmp/no_file.txt"}}], "reply": "Done."}'
+
+    brain = Brain(memory=mem, planner=Planner(client=LLMClient(provider="mock", mock_handler=failing_plan)))
+    # False on pre-step check of initial plan so step runs & fails, then True when entering replan check
+    press_seq = iter([False, True])
+    with patch("keyboard.is_pressed", side_effect=lambda k: next(press_seq, True)):
+        res = brain.process("read missing")
+
+    assert res.success is False
+    assert "Stopped" in res.reply
+    assert calls[0] == 1  # No replan LLM call wasted after abort

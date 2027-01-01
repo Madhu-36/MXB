@@ -56,6 +56,20 @@ def execute_plan(
     available_tools = get_all_tools()
     plan = validation_result.sanitized_plan
 
+    # Defense-in-depth: refuse direct calls with invalid or BLOCKED validation results
+    if not validation_result.is_valid or validation_result.overall_risk == RiskTier.BLOCKED:
+        err_msg = "; ".join(validation_result.errors) or "Plan failed validation or is BLOCKED."
+        _log_action_record({
+            "plan": plan.get("understood") if isinstance(plan, dict) else None,
+            "status": "rejected_at_executor",
+            "error": err_msg,
+        })
+        return PlanExecutionResult(
+            success=False,
+            reply="I cannot execute a blocked or invalid plan.",
+            error_message=err_msg,
+        )
+
     # Print plan to screen
     print("\n" + "=" * 50)
     print(f"📋 Plan: {plan.get('understood', 'Executing request')}")
