@@ -87,9 +87,13 @@ def validate_and_resolve_path(
     Returns:
         tuple[bool, Path | None, str]: (is_valid, resolved_path, error_reason)
     """
-    clean = str(path_str).strip()
+    clean = str(path_str or "").strip()
     if not clean:
         return False, None, "Path string is empty."
+    if len(clean) > 1024:
+        return False, None, "Path exceeds maximum safe length (1024 chars)."
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in clean):
+        return False, None, f"Rejected path containing control characters: {clean!r}"
 
     # 1. Reject Alternate Data Streams (contains colon after drive letter)
     if ":" in clean[2:]:
@@ -100,11 +104,14 @@ def validate_and_resolve_path(
     if ".." in parts:
         return False, None, f"Rejected path traversal with '..' sequence: {clean}"
 
-    # 3. Check Windows reserved device names (CON, PRN, AUX, NUL, COM1, etc.)
+    # 3. Check Windows reserved device names (CON, PRN, AUX, NUL, COM1, etc., even with space/dot tricks)
     for part in parts:
-        name_only = part.split(".")[0].lower()
+        stripped = part.rstrip(" .")
+        name_only = stripped.split(".")[0].strip().lower()
         if name_only in WINDOWS_RESERVED_NAMES:
             return False, None, f"Rejected reserved Windows device name: {part}"
+    if parts[-1] and parts[-1].endswith(".") and parts[-1] not in (".", ".."):
+        return False, None, f"Rejected trailing dot in Windows filename: {parts[-1]}"
 
     # 4. Resolve known user-home shorthands (~/) and known folder prefixes (Desktop/..., Downloads/...)
     KNOWN_HOME_FOLDERS = {

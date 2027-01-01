@@ -406,3 +406,16 @@ def test_open_url_and_web_search_sanitize_and_allow_valid_https(memory):
         assert clean_q.success is True
         mock_open.assert_called_once()
         assert "python+3.14" in clean_q.output
+
+
+@pytest.mark.parametrize("tricky_path", [
+    "Documents/note\x00.txt",
+    "Documents/note\nline.txt",
+    "Documents/CON .txt",
+    "Documents/prn.txt.",
+    "Documents/" + ("a" * 1050),
+])
+def test_path_validator_blocks_control_chars_trailing_dot_and_overlong_paths(tricky_path):
+    valid, _, err = validate_and_resolve_path(tricky_path)
+    assert valid is False
+    assert err
