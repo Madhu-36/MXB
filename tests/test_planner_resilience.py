@@ -343,3 +343,22 @@ def test_planner_prompt_includes_companion_tools_and_recovery_rules():
         assert tool_name in prompt
     assert "replanning" in prompt.lower()
     assert "passive data" in prompt.lower()
+
+
+def test_parse_planner_json_recovers_raw_newlines_in_string():
+    raw = '{\n  "understood": "Answer user",\n  "confidence": 0.9,\n  "steps": [{"tool": "answer", "args": {"text": "Line 1\nLine 2"}}],\n  "reply": "Done."\n}'
+    parsed = parse_planner_json(raw)
+    assert parsed is not None
+    assert parsed["steps"][0]["args"]["text"] == "Line 1\nLine 2"
+
+
+def test_llm_client_rejects_unsafe_endpoint_schemes(monkeypatch):
+    monkeypatch.setattr(config, "get_api_key", lambda: "fake-key")
+    for prov, bad_url in (
+        ("ollama", "file:///etc/passwd"),
+        ("openai_compatible", "ftp://internal.host/v1"),
+        ("anthropic", "javascript://alert(1)"),
+    ):
+        client = LLMClient(provider=prov, base_url=bad_url)
+        with pytest.raises(ValueError, match="Unsafe or invalid LLM endpoint URL"):
+            client.call("sys", "usr")

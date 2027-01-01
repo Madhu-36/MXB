@@ -94,18 +94,27 @@ def parse_planner_json(raw_text: str) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         pass
 
-    # Robust fallback: use JSONDecoder.raw_decode starting at any '{' to ignore surrounding/trailing braces
-    decoder = json.JSONDecoder()
-    idx = cleaned.find("{")
-    while idx != -1:
-        try:
-            obj, _ = decoder.raw_decode(cleaned[idx:])
-            if isinstance(obj, dict):
-                return obj
-        except json.JSONDecodeError:
-            pass
-        idx = cleaned.find("{", idx + 1)
+    # Robust fallback: use JSONDecoder.raw_decode starting at any '{' (with strict=False fallback for literal newlines)
+    for strict_mode in (True, False):
+        decoder = json.JSONDecoder(strict=strict_mode)
+        idx = cleaned.find("{")
+        while idx != -1:
+            try:
+                obj, _ = decoder.raw_decode(cleaned[idx:])
+                if isinstance(obj, dict):
+                    return obj
+            except json.JSONDecodeError:
+                pass
+            idx = cleaned.find("{", idx + 1)
     return None
+
+
+def _validate_endpoint_url(url: str) -> str:
+    """Ensure LLM API endpoint uses safe http:// or https:// scheme with valid host."""
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Unsafe or invalid LLM endpoint URL: {url!r}")
+    return url.strip()
 
 
 class LLMClient:
@@ -198,7 +207,10 @@ class LLMClient:
         elif "localhost" in base or "anthropic" in base:
             url = f"{base}/v1/messages"
         else:
-            url = "https://api.anthropic.com/v1/messages"
+            url = _validate_endpoint_url(base)
+            if not url.endswith("/v1/messages"):
+                url = "https://api.anthropic.com/v1/messages"
+        url = _validate_endpoint_url(url)
 
         headers = {
             "x-api-key": api_key,
@@ -232,7 +244,7 @@ class LLMClient:
         images: list[str] | None = None,
     ) -> str:
         """Call local Ollama /api/chat endpoint."""
-        url = f"{self.base_url.rstrip('/')}/api/chat"
+        url = _validate_endpoint_url(f"{self.base_url.rstrip('/')}/api/chat")
         headers = {"content-type": "application/json"}
         user_msg: dict[str, Any] = {"role": "user", "content": user_content}
         if images:
@@ -259,7 +271,8 @@ class LLMClient:
         """Call OpenAI-compatible completions endpoint."""
         api_key = config.get_api_key()
         base = self.base_url.rstrip("/")
-        url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        raw_url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        url = _validate_endpoint_url(raw_url)
         headers = {
             "content-type": "application/json",
         }
