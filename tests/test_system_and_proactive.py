@@ -206,3 +206,43 @@ def test_fetch_weather_summary_reads_live_config_and_validates_coords(monkeypatc
         assert fetch_weather_summary(latitude=95.0, longitude=10.0) is None
         assert fetch_weather_summary(latitude=12.0, longitude=200.0) is None
         mock_open.assert_not_called()
+
+
+def test_scheduler_survives_corrupt_entries_and_cancels_cleanly(tmp_path):
+    import json
+    import time
+    import pytest
+    from core.scheduler import (
+        list_pending_events,
+        remove_scheduled_item,
+        restore_pending_schedules,
+        schedule_event,
+    )
+
+    rem_file = tmp_path / "reminders.json"
+    future = time.time() + 120
+    rem_file.write_text(json.dumps([
+        "not_a_dict",
+        {"id": "bad_ts", "kind": "timer", "alert_text": "bad", "fire_at": "invalid"},
+        {"id": "nan_ts", "kind": "timer", "alert_text": "nan", "fire_at": float("nan")},
+        {"id": "good1", "kind": "timer", "alert_text": "ok", "fire_at": future},
+    ]), encoding="utf-8")
+
+    pending = list_pending_events(store_path=rem_file)
+    assert [p["id"] for p in pending] == ["good1"]
+
+    with patch("threading.Thread"):
+        assert restore_pending_schedules(store_path=rem_file) == 1
+
+    # Negative/NaN delays rejected cleanly
+    with pytest.raises(ValueError):
+        schedule_event("timer", -1.0, "bad", store_path=rem_file)
+    with pytest.raises(ValueError):
+        schedule_event("timer", float("nan"), "bad", store_path=rem_file)
+
+    # Cancelling a pending timer prevents callback from firing
+    fired = []
+    ev_id = schedule_event("timer", delay_seconds=0.25, alert_text="Should not fire", on_fire=fired.append, store_path=rem_file)
+    assert remove_scheduled_item(ev_id, store_path=rem_file) is True
+    time.sleep(0.35)
+    assert fired == []
