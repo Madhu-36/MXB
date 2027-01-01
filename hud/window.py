@@ -362,23 +362,28 @@ class HUDWindow:
 
     def toggle_visibility(self, visible: bool | None = None) -> None:
         """Toggle or set HUD window visibility."""
+        if self._closed:
+            return
         if visible is None:
             self.is_visible = not self.is_visible
         else:
-            self.is_visible = visible
+            self.is_visible = bool(visible)
 
         if self.is_visible:
             self.root.deiconify()
         else:
             self.root.withdraw()
-        self.controller.snapshot.is_visible = self.is_visible
+        with self.controller._lock:
+            self.controller.snapshot.is_visible = self.is_visible
 
     def toggle_compact(self, compact: bool | None = None) -> None:
         """Toggle compact mode (shows only header and orb status)."""
+        if self._closed:
+            return
         if compact is None:
             self.is_compact = not self.is_compact
         else:
-            self.is_compact = compact
+            self.is_compact = bool(compact)
 
         curr_x = self.root.winfo_x()
         curr_y = self.root.winfo_y()
@@ -391,17 +396,21 @@ class HUDWindow:
             self.body_frame.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0, 6))
             self.root.geometry(f"{self.width}x{self.height}+{curr_x}+{curr_y}")
             self.btn_compact.config(text="—")
-        self.controller.snapshot.compact_mode = self.is_compact
+        with self.controller._lock:
+            self.controller.snapshot.compact_mode = self.is_compact
 
     def toggle_silent(self, silent: bool | None = None) -> None:
         """Toggle silent mode."""
+        if self._closed:
+            return
         if silent is None:
             curr = self.controller.snapshot.silent_mode
             new_val = not curr
         else:
-            new_val = silent
+            new_val = bool(silent)
 
-        self.controller.snapshot.silent_mode = new_val
+        with self.controller._lock:
+            self.controller.snapshot.silent_mode = new_val
         config.SILENT_MODE = new_val
         self.btn_silent.config(text="🔇" if new_val else "🔊")
 
@@ -411,6 +420,8 @@ class HUDWindow:
 
     def _animate_orb(self) -> None:
         """Draw the pulsing orb on the canvas based on active state."""
+        if self._closed:
+            return
         self.anim_tick += 1
         self.orb_phase += 0.08
         state = self.controller.snapshot.state
@@ -508,6 +519,8 @@ class HUDWindow:
 
     def _process_events(self) -> None:
         """Drain events posted to controller queue and update Tk widgets."""
+        if self._closed:
+            return
         while not self.controller.event_queue.empty():
             try:
                 event = self.controller.event_queue.get_nowait()

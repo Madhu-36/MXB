@@ -77,7 +77,11 @@ class HUDController:
         elif t == HUDEventType.SET_DETAIL:
             self.snapshot.detail = d.get("detail", "")
         elif t == HUDEventType.SET_COUNTDOWN:
-            self.snapshot.countdown_seconds = float(d.get("seconds", 0.0))
+            try:
+                secs = float(d.get("seconds", 0.0))
+            except (TypeError, ValueError):
+                secs = 0.0
+            self.snapshot.countdown_seconds = secs if secs > 0.0 else 0.0
         elif t == HUDEventType.TOGGLE_SILENT:
             if "silent" in d:
                 self.snapshot.silent_mode = bool(d["silent"])
@@ -131,22 +135,29 @@ class HUDController:
 
     def set_countdown(self, seconds: float) -> None:
         """Update active conversation window countdown timer in seconds."""
-        self._post(HUDEventType.SET_COUNTDOWN, seconds=seconds)
+        try:
+            clamped = max(0.0, float(seconds))
+        except (TypeError, ValueError):
+            clamped = 0.0
+        self._post(HUDEventType.SET_COUNTDOWN, seconds=clamped)
 
     def toggle_silent(self, silent: bool | None = None) -> None:
-        """Toggle or explicitly set silent mode."""
-        kwargs = {} if silent is None else {"silent": silent}
-        self._post(HUDEventType.TOGGLE_SILENT, **kwargs)
+        """Toggle or explicitly set silent mode atomically across snapshot and queued event."""
+        with self._lock:
+            target = (not self.snapshot.silent_mode) if silent is None else bool(silent)
+        self._post(HUDEventType.TOGGLE_SILENT, silent=target)
 
     def toggle_compact(self, compact: bool | None = None) -> None:
-        """Toggle or explicitly set compact mode."""
-        kwargs = {} if compact is None else {"compact": compact}
-        self._post(HUDEventType.TOGGLE_COMPACT, **kwargs)
+        """Toggle or explicitly set compact mode atomically across snapshot and queued event."""
+        with self._lock:
+            target = (not self.snapshot.compact_mode) if compact is None else bool(compact)
+        self._post(HUDEventType.TOGGLE_COMPACT, compact=target)
 
     def toggle_visibility(self, visible: bool | None = None) -> None:
-        """Toggle HUD window show/hide."""
-        kwargs = {} if visible is None else {"visible": visible}
-        self._post(HUDEventType.TOGGLE_VISIBILITY, **kwargs)
+        """Toggle HUD window show/hide atomically across snapshot and queued event."""
+        with self._lock:
+            target = (not self.snapshot.is_visible) if visible is None else bool(visible)
+        self._post(HUDEventType.TOGGLE_VISIBILITY, visible=target)
 
     def clear(self) -> None:
         """Clear transcripts, plan steps, and reply fields back to idle presentation."""

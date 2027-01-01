@@ -610,6 +610,18 @@ def test_hud_window_drag_clamping_and_silent_startup(monkeypatch):
         ctrl.update_step(2, StepStatus.OK)
         win._process_events()
         assert "(2/2)" in win.lbl_plan_title.cget("text")
+
+        # Worker toggle_silent() without args must NOT double-flip back on UI drain
+        ctrl.toggle_silent()  # True -> False
+        win._process_events()
+        assert ctrl.snapshot.silent_mode is False
+        assert win.btn_silent.cget("text") == "🔊"
+
+        ctrl.set_countdown(-5.0)
+        assert ctrl.snapshot.countdown_seconds == 0.0
+
         win.close()
+        win._process_events()
+        win._animate_orb()
     finally:
         root.destroy()
