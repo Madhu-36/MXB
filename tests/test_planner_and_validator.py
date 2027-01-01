@@ -378,6 +378,24 @@ def test_validator_handles_malformed_types_enums_and_bad_names():
     assert any("valid 1-2 word name" in e for e in res_bad_name.errors)
 
 
+def test_validator_rejects_out_of_range_confidence_bad_clarify_and_blank_args():
+    for bad_conf in (-0.1, 1.5, float("nan"), float("inf")):
+        res = validate_plan({"confidence": bad_conf, "steps": []})
+        assert res.is_valid is False
+        assert any("finite within [0.0, 1.0]" in e for e in res.errors)
+
+    res_clarify = validate_plan({"confidence": 0.5, "clarify": 123, "steps": []})
+    assert res_clarify.is_valid is False
+    assert any("clarify" in e for e in res_clarify.errors)
+
+    res_blank_app = validate_plan({"confidence": 0.9, "steps": [{"tool": "open_app", "args": {"app_name": "   "}}]})
+    assert res_blank_app.is_valid is False
+    assert any("Missing required argument" in e for e in res_blank_app.errors)
+
+    res_blank_tool = validate_plan({"confidence": 0.9, "steps": [{"tool": "  ", "args": {}}]})
+    assert res_blank_tool.is_valid is False
+
+
 def test_brain_replans_and_recovers_on_step_failure(tmp_path):
     """Verify Brain invokes Planner.replan() when a step fails and recovers safely."""
     mem = Memory(filepath=tmp_path / "mem.json")

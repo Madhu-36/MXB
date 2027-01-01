@@ -7,6 +7,8 @@ step limits (<=8), loop rejection, and permission tier gating (SAFE / ASK / BLOC
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +47,11 @@ def _validate_arg_schema(args: dict[str, Any], schema: dict[str, Any]) -> list[s
 
     required = schema.get("required", [])
     for req in required:
-        if req not in args or args[req] is None or args[req] == "":
+        if req not in args or args[req] is None:
+            errors.append(f"Missing required argument: '{req}'")
+        elif isinstance(args[req], str) and (
+            args[req] == "" or (req not in {"content", "text"} and not args[req].strip())
+        ):
             errors.append(f"Missing required argument: '{req}'")
 
     properties = schema.get("properties", {})
@@ -105,15 +111,19 @@ def validate_plan(
         if isinstance(raw_confidence, bool):
             raise TypeError("confidence cannot be boolean")
         confidence = float(raw_confidence)
+        if not math.isfinite(confidence) or not (0.0 <= confidence <= 1.0):
+            errors.append(f"Field 'confidence' must be finite within [0.0, 1.0], got {raw_confidence!r}.")
     except (ValueError, TypeError):
         errors.append(f"Field 'confidence' must be numeric, got {raw_confidence!r}.")
         confidence = 0.0
 
     clarify = plan.get("clarify")
+    if clarify is not None and not isinstance(clarify, str):
+        errors.append(f"Field 'clarify' must be a string or null, got {type(clarify).__name__}.")
     steps = plan.get("steps", [])
 
     # If clarifying question is asked, no steps are required
-    if clarify and not steps:
+    if isinstance(clarify, str) and clarify.strip() and not steps:
         return PlanValidationResult(
             is_valid=len(errors) == 0,
             overall_risk=RiskTier.SAFE if len(errors) == 0 else RiskTier.BLOCKED,
@@ -136,11 +146,15 @@ def validate_plan(
         if not isinstance(step, dict):
             errors.append(f"Step {idx + 1} must be a JSON object, got {type(step).__name__}.")
             return PlanValidationResult(is_valid=False, overall_risk=RiskTier.BLOCKED, errors=errors)
+        raw_tool = step.get("tool")
+        if not isinstance(raw_tool, str) or not raw_tool.strip():
+            errors.append(f"Step {idx + 1} 'tool' must be a non-empty string.")
+            continue
         raw_args = step.get("args", {})
         if not isinstance(raw_args, dict):
             errors.append(f"Step {idx + 1} 'args' must be a JSON object, got {type(raw_args).__name__}.")
             return PlanValidationResult(is_valid=False, overall_risk=RiskTier.BLOCKED, errors=errors)
-        current_repr = (step.get("tool"), repr(sorted(raw_args.items())))
+        current_repr = (raw_tool.strip(), json.dumps(raw_args, sort_keys=True, default=str))
         if current_repr == last_step_repr:
             errors.append(f"Rejected loop: Step {idx + 1} is identical to Step {idx}.")
         last_step_repr = current_repr
@@ -152,7 +166,9 @@ def validate_plan(
 
     for idx, step in enumerate(steps):
         step_num = idx + 1
-        tool_name = step.get("tool", "")
+        tool_name = (step.get("tool") or "").strip() if isinstance(step.get("tool"), str) else ""
+        if not tool_name:
+            continue
         args = step.get("args", {})
 
         # Blocked tools check
