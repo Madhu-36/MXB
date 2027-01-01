@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+import config
 from core.planner import LLMClient
 from core.screen_capture import capture_screen_base64
 from safety.logger import log_action
 from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_tool
+
+MAX_VISION_QUESTION_CHARS = 500
 
 _SCREEN_SESSION_APPROVED: bool = False
 
@@ -48,7 +52,17 @@ def reset_screen_session_permission() -> None:
 def look_at_screen(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
     global _SCREEN_SESSION_APPROVED
 
-    question = (args.get("question") or "What is currently shown on my screen?").strip()
+    raw_question = args.get("question", "What is currently shown on my screen?")
+    if raw_question is None:
+        raw_question = "What is currently shown on my screen?"
+    if not isinstance(raw_question, str):
+        return ToolResult(success=False, error="Question must be a string.")
+    question = re.sub(r"[\x00-\x1f\x7f]+", " ", raw_question).strip() or "What is currently shown on my screen?"
+    if len(question) > MAX_VISION_QUESTION_CHARS:
+        return ToolResult(
+            success=False,
+            error=f"Question exceeds maximum length ({MAX_VISION_QUESTION_CHARS} chars).",
+        )
 
     # Enforce ASK confirmation on first session use unless plan already confirmed
     if not _SCREEN_SESSION_APPROVED and not getattr(context, "plan_confirmed", False):
@@ -77,7 +91,12 @@ def look_at_screen(args: dict[str, Any], context: ToolExecutionContext) -> ToolR
 
     try:
         img_b64 = capture_screen_base64()
-        client = LLMClient()
+        client = LLMClient(
+            provider=config.LLM_PROVIDER,
+            model=config.LLM_MODEL,
+            base_url=config.LLM_BASE_URL,
+            timeout=config.LLM_TIMEOUT,
+        )
         answer = client.call_vision(_VISION_SYSTEM_PROMPT, question, img_b64)
         clean_ans = (answer or "Screen analyzed, no summary returned.").strip()
         log_action("look_at_screen", {"question": question, "bytes_b64": len(img_b64)})

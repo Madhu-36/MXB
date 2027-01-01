@@ -60,6 +60,8 @@ def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
 
 def encode_bgra_to_png(bgra_bytes: bytes, width: int, height: int) -> bytes:
     """Encode top-down 32-bit BGRA pixel buffer directly into valid RGB PNG bytes."""
+    if not isinstance(bgra_bytes, (bytes, bytearray, memoryview)):
+        raise TypeError("bgra_bytes must be a bytes-like object")
     if width <= 0 or height <= 0:
         raise ValueError(f"Invalid image dimensions: {width}x{height}")
 
@@ -108,6 +110,19 @@ def _downsample_bgra_2x(bgra_bytes: bytes, width: int, height: int) -> tuple[byt
     return bytes(out), new_w, new_h
 
 
+def downsample_to_max_width(
+    bgra_bytes: bytes,
+    width: int,
+    height: int,
+    max_width: int = 1280,
+) -> tuple[bytes, int, int]:
+    """Iteratively downsample by 2x until width fits within max_width (handles 4K/5K monitors)."""
+    cur_bytes, cur_w, cur_h = bgra_bytes, width, height
+    while max_width > 0 and cur_w > max_width and cur_w >= 2 and cur_h >= 2:
+        cur_bytes, cur_w, cur_h = _downsample_bgra_2x(cur_bytes, cur_w, cur_h)
+    return cur_bytes, cur_w, cur_h
+
+
 def capture_screen_png_bytes(max_width: int = 1280) -> bytes:
     """Capture the primary desktop screen into in-memory PNG bytes via Win32 GDI.
 
@@ -154,8 +169,7 @@ def capture_screen_png_bytes(max_width: int = 1280) -> bytes:
             raise RuntimeError("GDI GetDIBits failed to copy screen pixels.")
 
         raw_bgra = bytes(pixel_buf)
-        if max_width > 0 and width > max_width:
-            raw_bgra, width, height = _downsample_bgra_2x(raw_bgra, width, height)
+        raw_bgra, width, height = downsample_to_max_width(raw_bgra, width, height, max_width=max_width)
 
         return encode_bgra_to_png(raw_bgra, width, height)
     finally:

@@ -131,3 +131,24 @@ def test_look_at_screen_gating_session_approval_and_no_disk_write(tmp_path):
     val2 = validate_plan(plan)
     assert val2.overall_risk == RiskTier.SAFE
     reset_screen_session_permission()
+
+
+def test_downsample_handles_4k_iteratively_and_look_at_screen_caps_question(tmp_path):
+    from unittest.mock import patch
+    from core.screen_capture import downsample_to_max_width
+    from memory.store import Memory
+    from skills.base import ToolExecutionContext
+    from skills.tool_look_at_screen import look_at_screen
+
+    # Simulate 3840x2160 pixel count? Use scaled 64x36 with max_width=20 -> 64 -> 32 -> 16
+    buf = b"\x00\x00\xff\xff" * (64 * 36)
+    out, w, h = downsample_to_max_width(buf, 64, 36, max_width=20)
+    assert (w, h) == (16, 9)
+    assert len(out) == 16 * 9 * 4
+
+    ctx = ToolExecutionContext(memory=Memory(filepath=tmp_path / "mem.json"), plan_confirmed=True)
+    with patch("skills.tool_look_at_screen.capture_screen_base64") as mock_cap:
+        too_long = look_at_screen({"question": "x" * 600}, ctx)
+        assert too_long.success is False
+        assert "exceeds maximum length" in too_long.error.lower()
+        mock_cap.assert_not_called()
