@@ -241,14 +241,18 @@ class Memory:
     def set_address_term(self, term: str, spoken: str | None = None) -> None:
         """Update address term and phonetic spoken pronunciation, saving to disk."""
         clean = term.strip()
+        clean_spoken = (
+            spoken.strip()
+            if isinstance(spoken, str) and spoken.strip()
+            else ("Em" if clean.upper() == "M" else clean)
+        )
         with self._lock:
             self.data["address_term"] = clean
             config.ADDRESS_TERM = clean
-            if spoken:
-                self.data["address_term_spoken"] = spoken.strip()
-                config.ADDRESS_TERM_SPOKEN = spoken.strip()
+            self.data["address_term_spoken"] = clean_spoken
+            config.ADDRESS_TERM_SPOKEN = clean_spoken
         self.save()
-        log_action("address_term_updated", {"address_term": clean, "spoken": spoken})
+        log_action("address_term_updated", {"address_term": clean, "spoken": clean_spoken})
         try:
             from core.planner import invalidate_planner_prompt_cache
             invalidate_planner_prompt_cache()

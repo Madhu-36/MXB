@@ -263,6 +263,21 @@ def test_set_address_term_tool(memory):
     memory.set_address_term("M", spoken="Em")
 
 
+def test_address_term_switch_keeps_spoken_pronunciation_in_sync(memory):
+    """Renaming from M -> Sam must update address_term_spoken to Sam (not leave stale Em)."""
+    brain = Brain(memory=memory, confirm_callback=lambda p: True)
+    res_sam = brain.process("call me Sam")
+    assert res_sam.success is True
+    assert memory.get_address_term() == "Sam"
+    assert config.ADDRESS_TERM_SPOKEN == "Sam"
+    assert config.format_for_speech("Good morning Sam.") == "Good morning Sam."
+
+    # Switching back to M automatically restores phonetic 'Em'
+    memory.set_address_term("M")
+    assert config.ADDRESS_TERM_SPOKEN == "Em"
+    assert config.format_for_speech("Good morning M.") == "Good morning Em."
+
+
 def test_speech_recognition_variants_of_user_name():
     """Verify phonetic speech recognition variants of Madhu are tracked."""
     for variant in ["madhu", "madu", "mad do", "matt due"]:

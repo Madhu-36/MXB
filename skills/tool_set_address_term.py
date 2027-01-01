@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import config
@@ -28,8 +29,14 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
     risk_tier=RiskTier.ASK,
 )
 def set_address_term(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
-    term = args.get("address_term", "").strip()
-    spoken = args.get("spoken_term", "").strip() or term
+    term = str(args.get("address_term") or "").strip()
+    raw_spoken = re.sub(r"[\x00-\x1f\x7f]+", " ", str(args.get("spoken_term") or "")).strip()
+    if len(raw_spoken) > 40:
+        return ToolResult(
+            success=False,
+            message="Spoken pronunciation must be 40 characters or fewer.",
+            error="Invalid spoken_term",
+        )
 
     # 1. Validate 1-2 words and not a disallowed colloquial phrase
     if not config.is_valid_name_phrase(term):
@@ -40,6 +47,7 @@ def set_address_term(args: dict[str, Any], context: ToolExecutionContext) -> Too
         )
 
     formatted_name = " ".join(w.capitalize() for w in term.split())
+    spoken = raw_spoken or ("Em" if formatted_name.upper() == "M" else formatted_name)
     current_term = (
         context.memory.get_address_term()
         if hasattr(context.memory, "get_address_term")

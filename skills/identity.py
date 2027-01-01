@@ -79,10 +79,12 @@ def set_user_call_name(match: re.Match[str], context: SkillContext) -> SkillResu
         )
 
     # 3. Approved: save to memory and confirm including the new name
+    spoken = "Em" if formatted_name.upper() == "M" else formatted_name
     if hasattr(context.memory, "set_address_term"):
-        context.memory.set_address_term(formatted_name)
+        context.memory.set_address_term(formatted_name, spoken=spoken)
     else:
         config.ADDRESS_TERM = formatted_name
+        config.ADDRESS_TERM_SPOKEN = spoken
 
     reply = f"Understood. I'll call you {formatted_name} from now on."
     return SkillResult(reply=reply, success=True, tier=PermissionTier.SAFE_ACTION)
