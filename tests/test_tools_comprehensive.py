@@ -964,3 +964,24 @@ def test_read_only_tools_validation_and_unavailable_metrics(context):
     assert get_datetime({"query_type": None}, context).success is True
     ans_dry = answer({"text": "42"}, context)
     assert ans_dry.success is True and ans_dry.data.get("dry_run") is True
+
+
+def test_tool_remember_bounds_category_and_legacy_route(context):
+    from core.brain import Brain
+
+    # Invalid category / oversized / non-string
+    assert remember({"key": 123, "value": "x"}, context).success is False
+    assert remember({"key": "k", "value": "v", "category": "secret_vault"}, context).success is False
+    assert remember({"key": "x" * 200, "value": "v"}, context).success is False
+    assert remember({"key": "k", "value": "v" * 600}, context).success is False
+
+    # Legacy route saves facts and still enforces secret block
+    brain = Brain(memory=context.memory)
+    brain._llm_fallback_announced = True
+    ok = brain.process("remember that my dog is Bruno.")
+    assert ok.success is True
+    assert context.memory.get_fact("my dog") == "Bruno"
+
+    blocked = brain.process("remember that my password is hunter2")
+    assert blocked.success is False
+    assert "my password" not in context.memory.data.get("facts", {})
