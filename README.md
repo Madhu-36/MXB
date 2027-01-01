@@ -142,7 +142,7 @@ MXB/
 │   ├── action_log.jsonl        # Structured action audit log
 │   └── stt_errors.log          # Detailed offline STT error traces
 │
-└── tests/                      # 532 automated tests + 36 utterance evals (pytest)
+└── tests/                      # 556 automated tests + 36 utterance evals (pytest)
     ├── conftest.py                       # Isolated global state & hook fixtures
     ├── utterances.json                   # 36 varied spoken utterance benchmark cases
     ├── test_utterances_schema.py         # Dataset schema & offline eval harness tests
@@ -151,7 +151,7 @@ MXB/
     ├── test_screen_awareness.py          # Pure-ctypes GDI screen capture & vision payload tests
     ├── test_voice_tts.py                 # Pluggable TTS backend, sentence streaming & F10 stop tests
     ├── test_architecture_fixes.py        # Single confirmation semantics, voice confirm & kill switch wiring
-    ├── test_tools_comprehensive.py         # Full unit & verify tests for all 24 tools
+    ├── test_tools_comprehensive.py         # Full unit & verify tests for all 28 registered tools
     ├── test_adversarial_security.py       # Penetration, ADS, reserved device names & escapes
     ├── test_planner_resilience.py         # JSON repair, 401/429/500 retries & context caps
     ├── test_orchestrator_and_concurrency.py # Multi-step cascades, kill switch & thread safety
@@ -269,7 +269,7 @@ python main.py --text --dry-run
 
 ### 4. Running the Test Suite, Diagnostics & Utterance Benchmark
 ```powershell
-# Run all 532 automated unit, integration, security & concurrency tests
+# Run all 556 automated unit, integration, security & concurrency tests
 .\.venv\Scripts\python.exe -m pytest -v
 
 # List available microphone input devices or run a custom-duration test
@@ -278,16 +278,17 @@ python main.py --text --dry-run
 
 # Evaluate the 36-case spoken utterance suite against your configured LLM (or offline oracle)
 .\.venv\Scripts\python.exe run_utterance_eval.py --dry-mock --strict
+.\.venv\Scripts\python.exe run_utterance_eval.py --dry-mock --json
 ```
 *(Running via `python -m pytest` is recommended on Windows Smart App Control systems. You can also set `$env:MXB_INPUT_DEVICE` to pin a microphone by index or name.)*
 
 ### 5. Security & Reliability Guarantees
-- **Atomic Memory Persistence & Secret Guard**: `Memory.save()` writes via a temporary file + `os.replace()`, preserves `facts` and `macros` across restarts, and rejects passwords, tokens, or API keys.
-- **Hardened File & URL Tools**: `read_file` clamps `max_chars` (`1..20000`) and rejects binary NUL files, `delete_file` refuses directory deletions (Recycle Bin files only), `open_url` validates `http`/`https` hostnames and strips control characters, and `forget` safely handles scoped cleanup (`fact`, `correction`, `macro`, `folder`, `app`).
-- **Rotating Redacted Action Logs**: `safety/logger.py` and `core/executor.py` safely serialize non-JSON values, redact bulky text payloads, and rotate logs automatically at 5 MB.
+- **Atomic Memory Persistence & Secret Guard**: `Memory.save()` writes via a temporary file + `os.replace()`, enforces bounded counts (`MAX_FACTS_COUNT=100`, `MAX_CORRECTIONS_COUNT=100`, `MAX_MACROS_COUNT=50`), syncs `address_term_spoken` automatically, and rejects passwords, tokens, or API keys across facts and macros.
+- **Hardened File, App & URL Tools**: `write_file` verifies written state and fails closed on denied overwrites; `read_file` clamps `max_chars` (`1..20000`) and rejects binary NUL files; `delete_file` refuses directory deletions (Recycle Bin files only); `open_url` validates `http`/`https` hostnames and strips control characters; `forget` safely handles scoped cleanup (`fact`, `correction`, `macro`, `folder`, `app`).
+- **Rotating Redacted Action Logs**: `safety/logger.py`, `stt.py`, and `core/executor.py` safely serialize non-JSON values, redact bulky text payloads, and rotate logs automatically at 5 MB.
 - **Bounded Recovery Replanning**: Failed steps trigger at most 2 validated recovery replans without ever bypassing user denials (`ASK`) or kill switch (`Esc`).
 - **Negative-First Confirmation Parsing**: Voice confirmations require word-boundary matches and fail closed on any negative or ambiguous phrase.
-- **Chunked Safe UI Typing**: `type_text` checks target window focus and the `Esc` kill switch between every 8-character chunk, aborting immediately on focus loss.
+- **Chunked Safe UI Typing**: `type_text` rejects empty target window names, checks focus and the `Esc` kill switch between every 8-character chunk, and aborts immediately on focus loss.
 - **No-Shell Application Launching**: Approved desktop apps launch via `subprocess.Popen([...], shell=False)` with shell metacharacter filtering.
 - **Macro Re-Validation**: Saved macros reject blocked or recursive tools and re-run `validate_plan()` and the `ASK` risk gate upon replay.
-All 532 unit, integration, adversarial, and stress tests validate tool registry capabilities, persona rules, vocative pronunciation, follow-up conversation window, pronoun resolution, HUD state machine, risk tiers, path boundaries, Alternate Data Stream (ADS) rejection, Windows reserved device names, loop prevention, planner JSON recovery & replanning, pure-ctypes vision capture & system stats, quiet hours, habit detection, prompt injection defenses, UI automation, thread safety, and speech fallback.
+All 556 unit, integration, adversarial, and stress tests validate tool registry capabilities, persona rules, vocative pronunciation, follow-up conversation window, pronoun resolution, HUD state machine, risk tiers, path boundaries, Alternate Data Stream (ADS) rejection, Windows reserved device names, loop prevention, planner JSON recovery & replanning, pure-ctypes vision capture & system stats, quiet hours, habit detection, prompt injection defenses, UI automation, thread safety, and speech fallback.
