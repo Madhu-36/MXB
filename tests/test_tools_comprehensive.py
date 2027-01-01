@@ -720,7 +720,23 @@ def test_tool_set_reminder(context):
     with patch("threading.Thread") as mock_thread:
         res = set_reminder({"message": "Call the doctor", "minutes": 10}, context)
         assert res.success is True
-        assert "10 minute" in res.message
+        assert "10 minutes" in res.message
+        assert res.data["event_id"]
+        assert res.data["seconds"] == 600
+        mock_thread.return_value.start.assert_called_once()
+
+
+def test_tool_set_timer_and_reminder_reject_bool_and_non_finite(context):
+    with patch("threading.Thread") as mock_thread:
+        assert set_timer({"duration": True, "unit": "minute"}, context).success is False
+        assert set_reminder({"message": "Ping", "minutes": True}, context).success is False
+        assert set_reminder({"message": "Ping", "minutes": float("nan")}, context).success is False
+        assert set_reminder({"message": "Ping", "minutes": float("inf")}, context).success is False
+
+        half_min = set_reminder({"message": "Half", "minutes": 0.5}, context)
+        assert half_min.success is True
+        assert "0.5 minutes" in half_min.message
+        assert half_min.data["seconds"] == 30
         mock_thread.return_value.start.assert_called_once()
 
 

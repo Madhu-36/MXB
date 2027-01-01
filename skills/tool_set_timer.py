@@ -24,13 +24,16 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
     risk_tier=RiskTier.SAFE,
 )
 def set_timer(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
+    raw_duration = args.get("duration", 1)
+    if isinstance(raw_duration, bool):
+        return ToolResult(success=False, error="Timer duration must be a whole number.")
     try:
-        duration = int(args.get("duration", 1))
+        duration = int(raw_duration)
     except (ValueError, TypeError):
         return ToolResult(success=False, error="Timer duration must be a whole number.")
 
-    unit = args.get("unit", "minute").lower()
-    label = args.get("label", "").strip()
+    unit = str(args.get("unit") or "minute").strip().lower().rstrip("s")
+    label = str(args.get("label") or "").strip()
 
     multipliers = {"second": 1, "minute": 60, "hour": 3600}
     if unit not in multipliers:
@@ -44,19 +47,28 @@ def set_timer(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult
         return ToolResult(success=False, error="Timer duration exceeds maximum limit of 24 hours.")
 
     if context.dry_run:
-        return ToolResult(success=True, message=f"[Dry-Run] Would set timer for {duration} {unit}(s)")
+        return ToolResult(
+            success=True,
+            message=f"[Dry-Run] Would set timer for {duration} {unit}{'s' if duration != 1 else ''}",
+            data={"seconds": total_seconds, "label": label, "dry_run": True},
+        )
 
     alert_msg = (
         f"Timer for '{label}' is done!"
         if label
         else f"Timer complete for {duration} {unit}{'s' if duration != 1 else ''}!"
     )
-    schedule_event(
+    event_id = schedule_event(
         kind="timer",
         delay_seconds=total_seconds,
         alert_text=alert_msg,
         label=label,
         on_fire=context.say,
     )
-    log_action("timer_set", {"seconds": total_seconds, "label": label})
-    return ToolResult(success=True, message=f"Timer set for {duration} {unit}{'s' if duration != 1 else ''}.")
+    log_action("timer_set", {"seconds": total_seconds, "label": label, "id": event_id})
+    return ToolResult(
+        success=True,
+        output=event_id,
+        message=f"Timer set for {duration} {unit}{'s' if duration != 1 else ''}.",
+        data={"event_id": event_id, "seconds": total_seconds, "label": label},
+    )
