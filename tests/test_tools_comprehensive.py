@@ -148,6 +148,26 @@ def test_tool_write_file_overwrite_approved(context, tmp_path):
     res = write_file({"filepath": str(target), "content": "Overwritten content"}, context)
     assert res.success is True
     assert target.read_text(encoding="utf-8") == "Overwritten content"
+    assert verify_write_file({"filepath": str(target), "content": "Overwritten content"}, res, context) is True
+
+
+def test_tool_write_file_verify_fails_on_denied_overwrite_and_bad_types(context, tmp_path):
+    target = tmp_path / "locked.txt"
+    target.write_text("Keep intact", encoding="utf-8")
+
+    context.confirm_callback = lambda prompt: False
+    res_denied = write_file({"filepath": str(target), "content": "Replaced"}, context)
+    assert res_denied.success is False
+    # Regression guard: verify_write_file must return False when write_file failed even though file exists on disk
+    assert verify_write_file({"filepath": str(target), "content": "Replaced"}, res_denied, context) is False
+
+    bad_content = write_file({"filepath": str(target), "content": 12345}, context)
+    assert bad_content.success is False
+    assert "string" in bad_content.error.lower()
+
+    bad_path = write_file({"filepath": "   ", "content": "ok"}, context)
+    assert bad_path.success is False
+    assert "path" in bad_path.error.lower()
 
 
 def test_tool_read_file_existing(context, tmp_path):

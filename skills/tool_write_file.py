@@ -11,11 +11,23 @@ from skills.base import RiskTier, ToolExecutionContext, ToolResult, register_too
 
 
 def verify_write_file(args: dict[str, Any], result: ToolResult, context: ToolExecutionContext) -> bool:
+    if not result.success:
+        return False
     if context.dry_run:
         return True
-    path_str = args.get("filepath", "")
+    path_str = str(args.get("filepath") or "").strip()
+    if not path_str:
+        return False
     valid, resolved, _ = validate_and_resolve_path(path_str, context.memory.data.get("favourite_folders"))
-    return bool(valid and resolved and resolved.exists() and resolved.is_file())
+    if not (valid and resolved and resolved.exists() and resolved.is_file()):
+        return False
+    content = args.get("content")
+    if isinstance(content, str):
+        try:
+            return resolved.read_text(encoding="utf-8") == content
+        except OSError:
+            return False
+    return True
 
 
 @register_tool(
@@ -35,6 +47,11 @@ def verify_write_file(args: dict[str, Any], result: ToolResult, context: ToolExe
 def write_file(args: dict[str, Any], context: ToolExecutionContext) -> ToolResult:
     raw_path = args.get("filepath", "")
     content = args.get("content", "")
+
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return ToolResult(success=False, error="Destination file path is required.", message="Please specify a file path.")
+    if not isinstance(content, str):
+        return ToolResult(success=False, error="Content must be a string.", message="File content must be plain text.")
 
     custom_folders = context.memory.data.get("favourite_folders")
     valid, target_path, err = validate_and_resolve_path(raw_path, custom_folders)
