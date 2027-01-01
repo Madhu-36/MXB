@@ -58,3 +58,18 @@ def test_utterance_eval_harness_passes_smoke_oracle(tmp_path):
     table = format_results_table(report)
     assert "PASS" in table
     assert f"{len(cases)}/{len(cases)} passed" in table
+
+
+def test_utterance_eval_cli_json_and_limit(capsys):
+    import pytest
+    from run_utterance_eval import main
+
+    exit_code = main(["--dry-mock", "--limit", "5", "--json", "--strict"])
+    assert exit_code == 0
+    captured = json.loads(capsys.readouterr().out)
+    assert captured["total"] == 5
+    assert captured["passed"] == 5
+    assert captured["failed"] == 0
+
+    with pytest.raises(SystemExit):
+        main(["--limit", "-2"])

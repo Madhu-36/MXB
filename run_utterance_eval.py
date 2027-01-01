@@ -13,7 +13,7 @@ import json
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import config
 from core.context_builder import build_planner_context
@@ -142,14 +142,25 @@ def _build_offline_oracle_client(cases: list[dict[str, Any]]) -> LLMClient:
     return LLMClient(provider="mock", mock_handler=oracle)
 
 
-def main() -> int:
+def _parse_non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Expected integer, got {value!r}") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("--limit must be 0 or greater")
+    return parsed
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run MXB utterance evaluation against an LLM planner.")
     parser.add_argument("--provider", default=config.LLM_PROVIDER, help="LLM provider override")
     parser.add_argument("--model", default=config.LLM_MODEL, help="Model name override")
-    parser.add_argument("--limit", type=int, default=0, help="Optional max number of utterances to evaluate")
+    parser.add_argument("--limit", type=_parse_non_negative_int, default=0, help="Optional max number of utterances to evaluate")
     parser.add_argument("--dry-mock", action="store_true", help="Run smoke test using simulated responses")
+    parser.add_argument("--json", action="store_true", dest="json_output", help="Print structured JSON report")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero if any case fails")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     cases = load_utterances()
     if args.limit > 0:
@@ -158,7 +169,10 @@ def main() -> int:
     client = _build_offline_oracle_client(cases) if args.dry_mock else LLMClient(provider=args.provider, model=args.model)
     planner = Planner(client=client)
     report = evaluate_dataset(cases, planner=planner)
-    print(format_results_table(report))
+    if args.json_output:
+        print(json.dumps(report, indent=2))
+    else:
+        print(format_results_table(report))
 
     if args.strict and report["failed"] > 0:
         return 1
