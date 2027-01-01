@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import re
 import threading
 import time
@@ -9,6 +10,9 @@ from typing import Any, Protocol
 
 import config
 from safety.logger import log_action
+
+MAX_TTS_QUEUE_ITEMS = 50
+MAX_TTS_TEXT_CHARS = 1500
 
 
 class TTSBackend(Protocol):
@@ -61,12 +65,20 @@ class SapiTTSBackend:
 
 
 def split_sentences(text: str) -> list[str]:
-    """Split text into natural speakable sentences while preserving decimals and initials."""
+    """Split text into natural speakable sentences while preserving decimals and abbreviations."""
+    if not isinstance(text, str):
+        return []
     clean = re.sub(r"\s+", " ", text.strip())
     if not clean:
         return []
-    # Split on sentence-ending punctuation followed by whitespace (preserve decimals & common titles)
-    parts = re.split(r"(?<!\d)(?<!\b(?:Mr|Ms|Dr|St|vs))([.!?])\s+", clean)
+    # Fixed-width lookbehinds keep abbreviations like Prof., etc., e.g., i.e. intact
+    parts = re.split(
+        r"(?<!\d)"
+        r"(?<!\bMr)(?<!\bMs)(?<!\bDr)(?<!\bSt)(?<!\bvs)"
+        r"(?<!\bProf)(?<!\betc)(?<!\be\.g)(?<!\bi\.e)"
+        r"([.!?])\s+",
+        clean,
+    )
     sentences: list[str] = []
     idx = 0
     while idx < len(parts):
@@ -115,7 +127,7 @@ class Speaker:
         self._injected_backend = backend
         self._backend: TTSBackend | None = backend
         self._engine: Any | None = getattr(backend, "_engine", None)
-        self._queue: list[str] = []
+        self._queue: collections.deque[str] = collections.deque(maxlen=MAX_TTS_QUEUE_ITEMS)
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._is_speaking = False
@@ -131,7 +143,9 @@ class Speaker:
         """Enqueue text sentence-by-sentence so the first sentence starts speaking immediately."""
         if getattr(config, "SILENT_MODE", False):
             return
-        clean = text.strip()
+        if not isinstance(text, str):
+            return
+        clean = text.strip()[:MAX_TTS_TEXT_CHARS]
         if not clean:
             return
         formatted = config.format_for_speech(clean)
@@ -176,7 +190,7 @@ class Speaker:
             text: str | None = None
             with self._lock:
                 if self._queue:
-                    text = self._queue.pop(0)
+                    text = self._queue.popleft()
 
             if text is None:
                 time.sleep(0.05)

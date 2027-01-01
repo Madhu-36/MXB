@@ -81,3 +81,20 @@ def test_speaker_streams_sentences_and_stop_resets_safely_for_next_utterance():
     while "Fresh message." not in spoken_items and time.time() < deadline:
         time.sleep(0.02)
     assert "Fresh message." in spoken_items
+
+
+def test_split_sentences_abbreviations_and_speaker_bounded_queue():
+    assert split_sentences("Prof. Rao checked logs, etc. earlier. Now done.") == [
+        "Prof. Rao checked logs, etc. earlier.",
+        "Now done.",
+    ]
+    assert split_sentences("Use tools, e.g. Notepad. Ready?") == [
+        "Use tools, e.g. Notepad.",
+        "Ready?",
+    ]
+
+    mock_backend = MagicMock()
+    spk = Speaker(backend=mock_backend)
+    assert spk._queue.maxlen == 50
+    spk.say(None)  # Non-string ignored cleanly
+    spk.stop()
